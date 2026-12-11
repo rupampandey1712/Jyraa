@@ -1,5 +1,6 @@
 'use client';
 
+import { parseApiDate } from '@/lib/work';
 import { useMemo } from 'react';
 import {
   Area,
@@ -46,7 +47,7 @@ export function CumulativeFlowChart({ data }: { data: CumulativeFlow }) {
   return (
     <ChartCard
       title="Cumulative flow"
-      subtitle="Issues in each status per day. A widening band is work piling up in that stage."
+      subtitle="Work items in each state per day. A widening band is work piling up in that state."
       coverage={data.coverage}
       isEmpty={!hasData}
     >
@@ -78,7 +79,7 @@ export function CumulativeFlowChart({ data }: { data: CumulativeFlow }) {
                 type="monotone"
                 dataKey={entry.key}
                 stackId="flow"
-                stroke="#ffffff"
+                stroke="var(--surface)"
                 strokeWidth={2}
                 fill={colors[index]}
                 fillOpacity={1}
@@ -105,7 +106,7 @@ export function ControlChart({ data }: { data: ControlChartData }) {
     () =>
       data.points.map((point) => ({
         ...point,
-        completed_ms: new Date(point.completed_at).getTime(),
+        completed_ms: parseApiDate(point.completed_at)?.getTime() ?? 0,
         band: [point.band_lower, point.band_upper] as [number, number],
       })),
     [data.points],
@@ -115,12 +116,12 @@ export function ControlChart({ data }: { data: ControlChartData }) {
   return (
     <ChartCard
       title="Cycle time control chart"
-      subtitle="Days from first in-progress to done, per completed issue."
+      subtitle="Days from Active to Closed, per closed work item."
       figure={data.median_days === null ? '—' : `${formatNumber(data.median_days)}d`}
       figureLabel="median cycle time"
       coverage={data.coverage}
       isEmpty={points.length === 0}
-      emptyMessage="No issues completed in this window."
+      emptyMessage="No work items closed in this window."
       actions={
         data.p85_days !== null ? (
           <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[0.7rem] font-medium text-slate-600">
@@ -149,7 +150,7 @@ export function ControlChart({ data }: { data: ControlChartData }) {
                 const point = payload[0].payload as (typeof points)[number];
                 return (
                   <TooltipShell
-                    title={`${point.issue_key} · ${point.summary}`}
+                    title={`${point.issue_id} · ${point.summary}`}
                     rows={[
                       {
                         label: point.lead_time_fallback ? 'Lead time (no start recorded)' : 'Cycle time',
@@ -184,13 +185,13 @@ export function ControlChart({ data }: { data: ControlChartData }) {
       </div>
       <Legend
         items={[
-          { label: 'Completed issue', color: seriesColor(0) },
+          { label: 'Closed work item', color: seriesColor(0) },
           { label: 'Rolling average', color: seriesColor(1) },
         ]}
       />
       {fallbackCount > 0 ? (
         <p className="mt-2 text-[0.7rem] leading-5 text-slate-500">
-          {fallbackCount} issue{fallbackCount === 1 ? '' : 's'} never recorded an in-progress transition, so
+          {fallbackCount} work item{fallbackCount === 1 ? '' : 's'} never recorded a move to Active, so
           {fallbackCount === 1 ? ' its' : ' their'} lead time from creation is plotted instead.
         </p>
       ) : null}
@@ -216,7 +217,7 @@ export function CreatedVsResolvedChart({ data }: { data: CreatedVsResolved }) {
           <span
             className="rounded-full px-2.5 py-1 text-[0.7rem] font-medium"
             style={{
-              backgroundColor: data.resolution_rate >= 1 ? '#dff6dd' : '#fdd8db',
+              backgroundColor: data.resolution_rate >= 1 ? 'var(--status-success-wash)' : 'var(--status-error-wash)',
               color: data.resolution_rate >= 1 ? status.good : status.critical,
             }}
           >
@@ -284,7 +285,7 @@ export function OpenBacklogChart({ data }: { data: CreatedVsResolved }) {
   return (
     <ChartCard
       title="Open backlog"
-      subtitle="Issues still open at the end of each period."
+      subtitle="Work items still open at the end of each period."
       figure={latest ? String(latest.open) : '—'}
       figureLabel="open now"
       isEmpty={data.points.length === 0}
@@ -331,7 +332,7 @@ export function ThroughputChart({ data }: { data: Throughput }) {
   return (
     <ChartCard
       title="Throughput"
-      subtitle="Issues completed per week, by type."
+      subtitle="Work items closed per week, by type."
       figure={formatNumber(data.average_per_week)}
       figureLabel="average per week"
       coverage={data.coverage}
@@ -369,7 +370,7 @@ export function ThroughputChart({ data }: { data: Throughput }) {
                 dataKey={name}
                 stackId="throughput"
                 fill={seriesColor(index)}
-                stroke="#ffffff"
+                stroke="var(--surface)"
                 strokeWidth={2}
                 isAnimationActive={false}
               />

@@ -56,6 +56,8 @@ export interface VelocitySprint {
   sprint_id: number;
   name: string;
   end_date: string;
+  /** Present for iterations: whether the sprint has finished or is still running. */
+  status?: 'active' | 'closed' | 'future';
   committed: number;
   completed: number;
   issue_count: number;

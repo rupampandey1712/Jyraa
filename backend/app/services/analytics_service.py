@@ -17,7 +17,21 @@ from typing import Any, Sequence
 
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import Issue, IssueHistory, IssueLink, IssueStatus, Sprint
+from app.models import Issue, IssueHistory, IssueLink, IssueStatus, Iteration, Sprint
+from app.services.work_tracking import STORAGE_TO_STATE, STORAGE_TO_TYPE
+
+
+def display_state(stored: str | None) -> str | None:
+    """The Azure DevOps state the UI shows for a stored status ("To Do" -> "New").
+
+    Calculations keep the stored names; only what leaves this module is renamed.
+    """
+    return STORAGE_TO_STATE.get(stored or "", stored)
+
+
+def display_type(stored: str | None) -> str | None:
+    """The work item type the UI shows for a stored issue type ("Story" -> "User Story")."""
+    return STORAGE_TO_TYPE.get(stored or "", stored)
 
 TODO = "todo"
 IN_PROGRESS = "inprogress"
@@ -235,13 +249,38 @@ def sprint_burndown(db: Session, sprint_id: int, unit: str = UNIT_COUNT) -> dict
 
     catalog = status_catalog(db)
     issues = list(sprint.issues)
+    series = _burndown_series(db, issues, sprint.start_date, sprint.end_date, unit, catalog)
+    return {
+        "sprint": {
+            "sprint_id": sprint.sprint_id,
+            "name": sprint.name,
+            "goal": sprint.goal,
+            "start_date": sprint.start_date.isoformat(),
+            "end_date": sprint.end_date.isoformat(),
+            "status": sprint.sprint_status,
+            "is_completed": bool(sprint.is_completed),
+        },
+        "unit": unit,
+        **series,
+    }
+
+
+def _burndown_series(
+    db: Session,
+    issues: Sequence[Issue],
+    start_date: date,
+    end_date: date,
+    unit: str,
+    catalog: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Committed work, scope added and the daily remaining/ideal points for one sprint window."""
     timelines = build_timelines(db, issues, catalog)
 
-    days = _day_range(sprint.start_date, sprint.end_date)
+    days = _day_range(start_date, end_date)
     today = datetime.utcnow().date()
 
     # Work committed at the start: issues that already existed when the sprint opened.
-    sprint_start = datetime.combine(sprint.start_date, time.min)
+    sprint_start = datetime.combine(start_date, time.min)
     committed = sum(
         issue_value(issue, unit)
         for issue in issues
@@ -290,16 +329,6 @@ def sprint_burndown(db: Session, sprint_id: int, unit: str = UNIT_COUNT) -> dict
     added_mid_sprint = round(total_scope - committed, 2)
 
     return {
-        "sprint": {
-            "sprint_id": sprint.sprint_id,
-            "name": sprint.name,
-            "goal": sprint.goal,
-            "start_date": sprint.start_date.isoformat(),
-            "end_date": sprint.end_date.isoformat(),
-            "status": sprint.sprint_status,
-            "is_completed": bool(sprint.is_completed),
-        },
-        "unit": unit,
         "committed": round(committed, 2),
         "scope_added": added_mid_sprint,
         "points": points,
@@ -330,30 +359,11 @@ def board_velocity(db: Session, board_id: int, limit: int = 8, unit: str = UNIT_
         issues = list(sprint.issues)
         timelines = build_timelines(db, issues, catalog)
         all_timelines.update(timelines)
-
-        sprint_end = _end_of_day(sprint.end_date)
-        sprint_start = datetime.combine(sprint.start_date, time.min)
-
-        committed = 0.0
-        completed = 0.0
-        for issue in issues:
-            value = issue_value(issue, unit)
-            if (issue.created_at or sprint_start) <= sprint_start:
-                committed += value
-            timeline = timelines.get(issue.issue_id)
-            if timeline and _is_done(timeline.status_at(sprint_end), catalog):
-                completed += value
-
-        if committed <= 0:
-            committed = sum(issue_value(issue, unit) for issue in issues)
-
         rows.append({
             "sprint_id": sprint.sprint_id,
             "name": sprint.name,
             "end_date": sprint.end_date.isoformat(),
-            "committed": round(committed, 2),
-            "completed": round(completed, 2),
-            "issue_count": len(issues),
+            **_committed_and_completed(issues, timelines, sprint.start_date, sprint.end_date, unit, catalog),
         })
 
     completed_values = [row["completed"] for row in rows if row["issue_count"]]
@@ -364,6 +374,147 @@ def board_velocity(db: Session, board_id: int, limit: int = 8, unit: str = UNIT_
         "sprints": rows,
         "average_velocity": average,
         "predictability": _predictability(rows),
+        "coverage": coverage(all_timelines),
+    }
+
+
+def _committed_and_completed(
+    issues: Sequence[Issue],
+    timelines: dict[int, "Timeline"],
+    start_date: date,
+    end_date: date,
+    unit: str,
+    catalog: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Work committed when a sprint opened, and how much of the sprint was done when it closed."""
+    sprint_end = _end_of_day(end_date)
+    sprint_start = datetime.combine(start_date, time.min)
+
+    committed = 0.0
+    completed = 0.0
+    for issue in issues:
+        value = issue_value(issue, unit)
+        if (issue.created_at or sprint_start) <= sprint_start:
+            committed += value
+        timeline = timelines.get(issue.issue_id)
+        if timeline and _is_done(timeline.status_at(sprint_end), catalog):
+            completed += value
+
+    if committed <= 0:
+        committed = sum(issue_value(issue, unit) for issue in issues)
+
+    return {"committed": round(committed, 2), "completed": round(completed, 2), "issue_count": len(issues)}
+
+
+# ---------------------------------------------------------------------------
+# Iterations (the sprints the Azure DevOps style Sprints hub plans with)
+#
+# An iteration holds backlog items *and* their tasks, so counting every item
+# would count the same work twice. Counts use backlog items (User Story, Bug);
+# hours use the tasks that carry the estimates. Removed items are left out.
+# Membership is the item's current iteration: work moved out of a sprint after
+# it closed no longer counts toward it.
+# ---------------------------------------------------------------------------
+
+_BACKLOG_ITEM_TYPES = {"Story", "Bug"}
+_TASK_TYPES = {"Task", "Subtask"}
+_REMOVED_STATUSES = {"Cancelled"}
+
+
+def _iteration_issues(db: Session, iteration_id: int, unit: str) -> list[Issue]:
+    types = _TASK_TYPES if unit == UNIT_HOURS else _BACKLOG_ITEM_TYPES
+    issues = (
+        db.query(Issue)
+        .options(joinedload(Issue.issue_type), joinedload(Issue.status))
+        .filter(Issue.iteration_id == iteration_id)
+        .all()
+    )
+    return [
+        issue
+        for issue in issues
+        if issue.issue_type_name in types and issue.status_name not in _REMOVED_STATUSES
+    ]
+
+
+def _iteration_status(iteration: Iteration, today: date) -> str:
+    if today < iteration.start_date:
+        return "future"
+    if today > iteration.end_date:
+        return "closed"
+    return "active"
+
+
+def iteration_burndown(db: Session, iteration_id: int, unit: str = UNIT_COUNT) -> dict[str, Any]:
+    """Burndown for an iteration, in the same shape as ``sprint_burndown``."""
+    iteration = db.query(Iteration).filter(Iteration.iteration_id == iteration_id).first()
+    if iteration is None:
+        raise ValueError("Sprint not found")
+    if iteration.start_date is None or iteration.end_date is None:
+        raise ValueError("This iteration has no dates, so it has no burndown")
+
+    catalog = status_catalog(db)
+    issues = _iteration_issues(db, iteration_id, unit)
+    status = _iteration_status(iteration, datetime.utcnow().date())
+    return {
+        "sprint": {
+            "sprint_id": iteration.iteration_id,
+            "name": iteration.name,
+            "goal": None,
+            "start_date": iteration.start_date.isoformat(),
+            "end_date": iteration.end_date.isoformat(),
+            "status": status,
+            "is_completed": status == "closed",
+        },
+        "unit": unit,
+        **_burndown_series(db, issues, iteration.start_date, iteration.end_date, unit, catalog),
+    }
+
+
+def project_velocity(db: Session, project_id: int, limit: int = 8, unit: str = UNIT_COUNT) -> dict[str, Any]:
+    """Committed vs completed work for a project's recent sprints, oldest first.
+
+    The current sprint is included so it can be charted and picked for a
+    burndown, but the average and predictability use finished sprints only:
+    a half-run sprint would drag both down.
+    """
+    today = datetime.utcnow().date()
+    iterations = (
+        db.query(Iteration)
+        .filter(
+            Iteration.project_id == project_id,
+            Iteration.start_date.isnot(None),
+            Iteration.end_date.isnot(None),
+            Iteration.start_date <= today,
+        )
+        .order_by(Iteration.end_date.desc())
+        .limit(limit)
+        .all()
+    )
+    iterations.reverse()
+
+    catalog = status_catalog(db)
+    rows: list[dict[str, Any]] = []
+    all_timelines: dict[int, Timeline] = {}
+
+    for iteration in iterations:
+        issues = _iteration_issues(db, iteration.iteration_id, unit)
+        timelines = build_timelines(db, issues, catalog)
+        all_timelines.update(timelines)
+        rows.append({
+            "sprint_id": iteration.iteration_id,
+            "name": iteration.name,
+            "end_date": iteration.end_date.isoformat(),
+            "status": _iteration_status(iteration, today),
+            **_committed_and_completed(issues, timelines, iteration.start_date, iteration.end_date, unit, catalog),
+        })
+
+    finished = [row for row in rows if row["status"] == "closed"]
+    completed_values = [row["completed"] for row in finished if row["issue_count"]]
+    return {
+        "unit": unit,
+        "sprints": rows,
+        "average_velocity": round(statistics.fmean(completed_values), 2) if completed_values else 0.0,
+        "predictability": _predictability(finished),
         "coverage": coverage(all_timelines),
     }
 
@@ -402,11 +553,11 @@ def cumulative_flow(db: Session, project_id: int, days: int = 30) -> dict[str, A
                 continue
             if status_name in buckets:
                 buckets[status_name] += 1
-        points.append({"date": day.isoformat(), **buckets})
+        points.append({"date": day.isoformat(), **{display_state(name): count for name, count in buckets.items()}})
 
     return {
         "series": [
-            {"key": meta["name"], "color": meta["color"], "category": meta["category"]}
+            {"key": display_state(meta["name"]), "color": meta["color"], "category": meta["category"]}
             for meta in ordered_statuses
         ],
         "points": points,
@@ -587,7 +738,7 @@ def throughput(db: Session, project_id: int, days: int = 84) -> dict[str, Any]:
         if completed_on < start or completed_on > end:
             continue
         week_start = completed_on - timedelta(days=completed_on.weekday())
-        type_name = issue.issue_type_name or "Unspecified"
+        type_name = display_type(issue.issue_type_name) or "Unspecified"
         by_week[week_start][type_name] += 1
         type_names.add(type_name)
 
@@ -634,7 +785,7 @@ def aging_work_in_progress(db: Session, project_id: int) -> dict[str, Any]:
             "issue_id": issue.issue_id,
             "issue_key": issue.issue_key,
             "summary": issue.summary,
-            "status": issue.status_name,
+            "status": display_state(issue.status_name),
             "assignee": issue.assignee.display_name if issue.assignee else None,
             "priority": issue.priority_name,
             "age_days": round((now - started_at).total_seconds() / 86400.0, 2),
@@ -679,7 +830,7 @@ def workload_breakdown(db: Session, project_id: int) -> dict[str, Any]:
         entry["hours"] += float(issue.remaining_estimate or issue.original_estimate or 0)
 
         by_priority[issue.priority_name or "Unprioritised"] += 1
-        by_type[issue.issue_type_name or "Unspecified"] += 1
+        by_type[display_type(issue.issue_type_name) or "Unspecified"] += 1
 
     assignees = sorted(by_assignee.values(), key=lambda row: row["issues"], reverse=True)
     for row in assignees:
@@ -697,7 +848,7 @@ def workload_breakdown(db: Session, project_id: int) -> dict[str, Any]:
         ],
         "by_status": [
             {
-                "name": name,
+                "name": display_state(name),
                 "count": count,
                 "color": catalog.get(name, {}).get("color"),
                 "category": catalog.get(name, {}).get("category"),
@@ -727,10 +878,19 @@ def epic_progress(db: Session, project_id: int) -> dict[str, Any]:
         .all()
     )
     children: dict[int, list[Issue]] = defaultdict(list)
+    seen_pairs: set[tuple[int, int]] = set()
     for link in links:
         child = by_id.get(link.issue_id_to)
-        if child is not None:
+        if child is not None and (link.issue_id_from, child.issue_id) not in seen_pairs:
+            seen_pairs.add((link.issue_id_from, child.issue_id))
             children[link.issue_id_from].append(child)
+    # The hierarchy column is the current source of truth for epic membership.
+    epic_id_set = set(epic_ids)
+    for issue in issues:
+        parent_id = getattr(issue, "parent_issue_id", None)
+        if parent_id in epic_id_set and (parent_id, issue.issue_id) not in seen_pairs:
+            seen_pairs.add((parent_id, issue.issue_id))
+            children[parent_id].append(issue)
 
     rows: list[dict[str, Any]] = []
     for epic in epics:
@@ -744,7 +904,7 @@ def epic_progress(db: Session, project_id: int) -> dict[str, Any]:
             "issue_id": epic.issue_id,
             "issue_key": epic.issue_key,
             "summary": epic.summary,
-            "status": epic.status_name,
+            "status": display_state(epic.status_name),
             "total": len(members),
             "done": done,
             "in_progress": in_progress,

@@ -1,13 +1,31 @@
 import axios from 'axios';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
 
+/**
+ * The session lives in an httpOnly cookie the API sets at sign-in, so page
+ * scripts never see the token. `withCredentials` sends that cookie, and the
+ * X-Requested-With header is what the API requires on cookie-authenticated
+ * writes (it forces a CORS preflight, which other sites cannot pass).
+ */
 const api = axios.create({
   baseURL: API_BASE_URL,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
   },
 });
+
+/** Pages that must not bounce to /login on a 401 (they are the login flow). */
+const PUBLIC_PATHS = ['/login', '/register'];
+
+function goToLogin() {
+  if (typeof window === 'undefined') return;
+  if (PUBLIC_PATHS.some((path) => window.location.pathname.startsWith(path))) return;
+  const next = encodeURIComponent(window.location.pathname + window.location.search);
+  window.location.href = `/login?next=${next}`;
+}
 
 export type AgentStreamEvent = {
   type: 'status' | 'result' | 'error';
@@ -22,19 +40,18 @@ async function postStream(
   data: unknown,
   onEvent: (event: AgentStreamEvent) => void
 ) {
-  const token = localStorage.getItem('access_token');
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: 'POST',
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'X-Requested-With': 'XMLHttpRequest',
     },
     body: JSON.stringify(data),
   });
 
   if (response.status === 401) {
-    localStorage.removeItem('access_token');
-    window.location.href = '/login';
+    goToLogin();
     throw new Error('Authentication expired');
   }
 
@@ -66,32 +83,24 @@ async function postStream(
   }
 }
 
-// Add token interceptor
-api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('access_token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
-
-// Response interceptor to handle token refresh (future implementation)
+// A 401 means the session ended (expired, signed out elsewhere): go sign in again.
+// The profile check on startup is allowed to fail quietly; the shell handles it.
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
-    const originalRequest = error.config;
-
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      originalRequest._retry = true;
-      // In a real app, you would try to refresh the token here
-      localStorage.removeItem('access_token');
-      window.location.href = '/login';
-      return Promise.reject(error);
+    const url: string = error.config?.url ?? '';
+    if (error.response?.status === 401 && !url.endsWith('/users/me') && !url.includes('/auth/')) {
+      goToLogin();
     }
-
+    // The organization requires MFA and this account has not set it up yet.
+    if (
+      error.response?.status === 403 &&
+      error.response?.data?.detail === 'mfa_enrollment_required' &&
+      typeof window !== 'undefined' &&
+      window.location.pathname !== '/security'
+    ) {
+      window.location.href = '/security?required=1';
+    }
     return Promise.reject(error);
   }
 );
@@ -110,7 +119,38 @@ export const authAPI = {
     ),
   register: (userData: { username: string; email: string; password: string; display_name: string }) =>
     api.post('/auth/register', userData),
+  logout: () => api.post('/auth/logout'),
+  logoutEverywhere: () => api.post('/auth/logout-all'),
+
+  // Second sign-in step, when the account has multi-factor authentication on.
+  verifyMfa: (mfa_token: string, code: string) => api.post('/auth/mfa/verify', { mfa_token, code }),
+  mfaStatus: () => api.get<MfaStatus>('/auth/mfa'),
+  mfaSetup: () => api.post<{ secret: string; otpauth_uri: string }>('/auth/mfa/setup'),
+  mfaEnable: (code: string) => api.post<{ recovery_codes: string[] }>('/auth/mfa/enable', { code }),
+  mfaDisable: (code: string) => api.post('/auth/mfa/disable', { code }),
+  mfaNewRecoveryCodes: (code: string) => api.post<{ recovery_codes: string[] }>('/auth/mfa/recovery-codes', { code }),
+
+  // Single sign-on. The browser navigates to ssoLoginUrl; it is not an XHR.
+  ssoConfig: () => api.get<SsoConfig>('/auth/sso/config'),
+  ssoLoginUrl: (next?: string) => `${API_BASE_URL}/auth/sso/login${next ? `?next=${encodeURIComponent(next)}` : ''}`,
 };
+
+export interface MfaStatus {
+  enabled: boolean;
+  required: boolean;
+  managed_by_identity_provider: boolean;
+  recovery_codes_left: number;
+}
+
+export interface SsoConfig {
+  enabled: boolean;
+  display_name: string;
+  password_login: boolean;
+  /** Whether people may create their own accounts (always true for the very first one). */
+  self_registration?: boolean;
+  /** Who may create projects: administrators only, or everyone. */
+  project_creation?: 'admins' | 'everyone';
+}
 
 // User APIs
 export const userAPI = {
@@ -118,15 +158,17 @@ export const userAPI = {
   updateProfile: (data: Partial<{ email: string; display_name: string; avatar_url: string }>) =>
     api.put('/users/me', data),
   search: (params?: { q?: string; limit?: number }) => api.get('/users/search', { params }),
+  /** Administrators only: add a person to the organization. */
+  create: (data: { username: string; email: string; display_name: string; password: string }) => api.post('/users/', data),
 };
 
 // Project APIs
 export const projectAPI = {
   getAll: (params?: { skip?: number; limit?: number }) =>
-    api.get('/projects', { params }),
+    api.get('/projects/', { params }),
   getById: (projectId: number) => api.get(`/projects/${projectId}`),
   create: (data: { project_key: string; name: string; description?: string }) =>
-    api.post('/projects', data),
+    api.post('/projects/', data),
   update: (projectId: number, data: Partial<{ name: string; description: string; is_archived: boolean }>) =>
     api.put(`/projects/${projectId}`, data),
   getIssues: (projectId: number, params?: { skip?: number; limit?: number; assignee_id?: number; status_id?: number; priority_id?: number }) =>
@@ -146,7 +188,7 @@ export const issueAPI = {
     search?: string;
     skip?: number;
     limit?: number;
-  }) => api.get('/issues', { params }),
+  }) => api.get('/issues/', { params }),
   getPaginated: (params?: { page?: number; page_size?: number; project_key?: string; search?: string }) =>
     api.get('/issues/paginated', { params }),
   advancedSearch: (params: { jql: string; page?: number; page_size?: number }) =>
@@ -168,7 +210,7 @@ export const issueAPI = {
     remaining_estimate?: number;
     due_date?: string;
     label_names?: string[];
-  }) => api.post('/issues', data),
+  }) => api.post('/issues/', data),
   update: (issueId: number, data: Partial<{
     project_key: string;
     issue_type: string;
@@ -213,7 +255,7 @@ export const issueAPI = {
 // Board APIs
 export const boardAPI = {
   create: (data: { project_key: string; name: string; description?: string; board_type: string }) =>
-    api.post('/boards', data),
+    api.post('/boards/', data),
   getByProject: (projectId: number, params?: { skip?: number; limit?: number }) =>
     api.get(`/boards/project/${projectId}`, { params }),
   getById: (boardId: number) => api.get(`/boards/${boardId}`),
@@ -290,6 +332,11 @@ export const analyticsAPI = {
   agingWip: (projectId: number) => api.get(`/analytics/projects/${projectId}/aging-wip`),
   workload: (projectId: number) => api.get(`/analytics/projects/${projectId}/workload`),
   epicProgress: (projectId: number) => api.get(`/analytics/projects/${projectId}/epic-progress`),
+  // Sprint charts for the iterations the Sprints hub plans with.
+  projectVelocity: (projectId: number, limit = 8, unit: 'count' | 'hours' = 'count') =>
+    api.get(`/analytics/projects/${projectId}/velocity`, { params: { limit, unit } }),
+  iterationBurndown: (iterationId: number, unit: 'count' | 'hours' = 'count') =>
+    api.get(`/analytics/iterations/${iterationId}/burndown`, { params: { unit } }),
   velocity: (boardId: number, limit = 8, unit: 'count' | 'hours' = 'count') =>
     api.get(`/analytics/boards/${boardId}/velocity`, { params: { limit, unit } }),
   burndown: (sprintId: number, unit: 'count' | 'hours' = 'count') =>
@@ -298,10 +345,10 @@ export const analyticsAPI = {
 
 // Filter APIs
 export const filterAPI = {
-  getAll: (project_id?: number) => api.get('/filters', { params: { project_id } }),
+  getAll: (project_id?: number) => api.get('/filters/', { params: { project_id } }),
   getById: (filter_id: number) => api.get(`/filters/${filter_id}`),
   create: (data: { name: string; jql_query: string; project_id?: number; is_favorite?: boolean; is_shared?: boolean }) =>
-    api.post('/filters', data),
+    api.post('/filters/', data),
   update: (filter_id: number, data: Partial<{ name: string; jql_query: string; is_favorite: boolean; is_shared: boolean }>) =>
     api.put(`/filters/${filter_id}`, data),
   delete: (filter_id: number) => api.delete(`/filters/${filter_id}`),
@@ -309,9 +356,9 @@ export const filterAPI = {
 
 // Webhook APIs
 export const webhookAPI = {
-  getAll: (project_id: number) => api.get('/webhooks', { params: { project_id } }),
+  getAll: (project_id: number) => api.get('/webhooks/', { params: { project_id } }),
   create: (data: { project_id: number; name: string; url: string; events: string[]; secret?: string }) =>
-    api.post('/webhooks', data),
+    api.post('/webhooks/', data),
   update: (webhook_id: number, data: Partial<{ name: string; url: string; events: string[]; is_active: boolean }>) =>
     api.put(`/webhooks/${webhook_id}`, data),
   delete: (webhook_id: number) => api.delete(`/webhooks/${webhook_id}`),
@@ -319,10 +366,10 @@ export const webhookAPI = {
 
 // Template APIs
 export const templateAPI = {
-  getAll: (project_id?: number) => api.get('/templates', { params: { project_id } }),
+  getAll: (project_id?: number) => api.get('/templates/', { params: { project_id } }),
   getById: (template_id: number) => api.get(`/templates/${template_id}`),
   create: (data: { name: string; issue_type_id: number; project_id?: number; summary_template?: string; description_template?: string }) =>
-    api.post('/templates', data),
+    api.post('/templates/', data),
   update: (template_id: number, data: Partial<{ name: string; summary_template: string; description_template: string }>) =>
     api.put(`/templates/${template_id}`, data),
   delete: (template_id: number) => api.delete(`/templates/${template_id}`),
@@ -330,10 +377,10 @@ export const templateAPI = {
 
 // Dashboard APIs
 export const dashboardAPI = {
-  getAll: () => api.get('/dashboards'),
+  getAll: () => api.get('/dashboards/'),
   getById: (dashboard_id: number) => api.get(`/dashboards/${dashboard_id}`),
   create: (data: { name: string; description?: string; is_shared?: boolean; layout_config?: string }) =>
-    api.post('/dashboards', data),
+    api.post('/dashboards/', data),
   addGadget: (dashboard_id: number, data: { gadget_type: string; title: string; config?: string; width?: number; height?: number }) =>
     api.post(`/dashboards/${dashboard_id}/gadgets`, data),
   deleteGadget: (dashboard_id: number, gadget_id: number) => api.delete(`/dashboards/${dashboard_id}/gadgets/${gadget_id}`),
@@ -341,10 +388,10 @@ export const dashboardAPI = {
 
 // Roadmap APIs
 export const roadmapAPI = {
-  getAll: (project_id?: number) => api.get('/roadmaps', { params: { project_id } }),
+  getAll: (project_id?: number) => api.get('/roadmaps/', { params: { project_id } }),
   getById: (roadmap_id: number) => api.get(`/roadmaps/${roadmap_id}`),
   create: (data: { project_id: number; name: string; description?: string; start_date?: string; end_date?: string }) =>
-    api.post('/roadmaps', data),
+    api.post('/roadmaps/', data),
   addItem: (roadmap_id: number, data: { issue_id?: number; name?: string; description?: string; start_date: string; end_date: string; status?: string; color_hex?: string }) =>
     api.post(`/roadmaps/${roadmap_id}/items`, data),
   getGantt: (roadmap_id: number) => api.get(`/roadmaps/${roadmap_id}/gantt`),
@@ -352,7 +399,7 @@ export const roadmapAPI = {
 
 // Permission / ACL APIs
 export const permissionAPI = {
-  getPermissions: () => api.get('/permissions'),
+  getPermissions: () => api.get('/permissions/'),
   getProjectRoles: (project_id: number) => api.get(`/permissions/projects/${project_id}/roles`),
   upsertProjectRole: (project_id: number, data: { user_id: number; role_type: string; permissions: string[] }) =>
     api.post(`/permissions/projects/${project_id}/roles`, data),
@@ -361,7 +408,7 @@ export const permissionAPI = {
 // Notification APIs
 export const notificationAPI = {
   getAll: (params?: { unread_only?: boolean; skip?: number; limit?: number }) =>
-    api.get('/notifications', { params }),
+    api.get('/notifications/', { params }),
   markRead: (notification_id: number) => api.put(`/notifications/${notification_id}/read`),
   markAllRead: () => api.put('/notifications/read-all'),
 };
@@ -369,12 +416,12 @@ export const notificationAPI = {
 // Audit APIs
 export const auditAPI = {
   getAll: (params?: { entity_type?: string; entity_id?: number; skip?: number; limit?: number }) =>
-    api.get('/audit', { params }),
+    api.get('/audit/', { params }),
 };
 
 // Background task APIs
 export const taskAPI = {
-  getAll: (params?: { status?: string; skip?: number; limit?: number }) => api.get('/tasks', { params }),
+  getAll: (params?: { status?: string; skip?: number; limit?: number }) => api.get('/tasks/', { params }),
   process: () => api.post('/tasks/process'),
   getEmails: (status?: string) => api.get('/tasks/emails', { params: { status } }),
 };

@@ -1,5 +1,6 @@
 'use client';
 
+import { HubHeader } from '@/components/work/HubHeader';
 import { useEffect, useState } from 'react';
 import {
   ChatBubbleLeftRightIcon,
@@ -206,31 +207,31 @@ export default function AgentsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <section className="rounded border border-slate-200 bg-white/85 p-6 shadow-[0_22px_55px_rgba(15,23,42,0.08)] backdrop-blur">
-        <p className="text-xs font-semibold uppercase tracking-[0.3em] text-sky-600">Agentic AI</p>
-        <h2 className="mt-2 text-2xl font-semibold text-slate-950">Automation command center</h2>
-        <p className="mt-3 text-sm leading-6 text-slate-600">
+    <>
+      <HubHeader title="AI agents" />
+      <div className="space-y-6 px-4 py-4 sm:px-6">
+        <section className="glass-panel rounded p-6">
+        <p className="text-[13px] leading-5 text-slate-600">
           Run the full backend workflow, inspect pending actions, or ask focused operational questions.
         </p>
 
         <div className="mt-5 flex flex-wrap gap-3 text-sm">
-          <div className="rounded-sm bg-slate-100 px-4 py-2 text-slate-700">
+          <div className="ado-pill bg-[color:var(--nav-bg)] text-slate-700">
             Mode: <span className="font-semibold">{status?.mode || 'Loading...'}</span>
           </div>
-          <div className="rounded-sm bg-slate-100 px-4 py-2 text-slate-700">
+          <div className="ado-pill bg-[color:var(--nav-bg)] text-slate-700">
             Model: <span className="font-semibold">{status?.selected_model || 'Fallback only'}</span>
           </div>
-          <div className="rounded-sm bg-slate-100 px-4 py-2 text-slate-700">
+          <div className="ado-pill bg-[color:var(--nav-bg)] text-slate-700">
             NIM: <span className="font-semibold">{status?.nim_available ? 'Configured' : 'Needs NIM env'}</span>
           </div>
-          <div className="rounded-sm bg-slate-100 px-4 py-2 text-slate-700">
+          <div className="ado-pill bg-[color:var(--nav-bg)] text-slate-700">
             LangChain: <span className="font-semibold">{status?.langchain_available ? 'ChatNVIDIA ready' : 'Needs package/env'}</span>
           </div>
-          <div className="rounded-sm bg-slate-100 px-4 py-2 text-slate-700">
+          <div className="ado-pill bg-[color:var(--nav-bg)] text-slate-700">
             LangGraph: <span className="font-semibold">{status?.langgraph_available ? 'Ready' : 'Fallback graph'}</span>
           </div>
-          <div className="rounded-sm bg-slate-100 px-4 py-2 text-slate-700">
+          <div className="ado-pill bg-[color:var(--nav-bg)] text-slate-700">
             Email: <span className="font-semibold">{status?.email_configured ? 'Configured' : 'Needs SMTP env'}</span>
           </div>
         </div>
@@ -239,7 +240,7 @@ export default function AgentsPage() {
           <button
             onClick={runAutomation}
             disabled={loading}
-            className="inline-flex items-center gap-2 rounded-sm bg-slate-950 px-4 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60"
+            className="button-primary inline-flex h-8 items-center gap-2 px-4 text-[13px]"
           >
             <PlayIcon className="h-4 w-4" />
             Run full automation
@@ -249,7 +250,7 @@ export default function AgentsPage() {
               setResult(null);
               setStreamEvents([]);
             }}
-            className="inline-flex items-center gap-2 rounded-sm border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+            className="button-secondary inline-flex h-8 items-center gap-2 px-4 text-[13px]"
           >
             <XMarkIcon className="h-4 w-4" />
             Clear output
@@ -259,7 +260,7 @@ export default function AgentsPage() {
 
       <RequirementsDocumentPanel projects={projects} />
 
-      <section className="rounded border border-slate-200 bg-white/85 p-6 shadow-[0_22px_55px_rgba(15,23,42,0.08)] backdrop-blur">
+      <section className="glass-panel rounded p-6">
         <h3 className="text-lg font-semibold text-slate-950">Execute full prompt automation</h3>
         <p className="mt-2 text-sm leading-6 text-slate-600">
           This path can create a project, create a board, create an issue, assign it to a named teammate or auto assign it, and attempt assignment email delivery.
@@ -282,7 +283,7 @@ export default function AgentsPage() {
         </div>
       </section>
 
-      <section className="rounded border border-slate-200 bg-white/85 p-6 shadow-[0_22px_55px_rgba(15,23,42,0.08)] backdrop-blur">
+      <section className="glass-panel rounded p-6">
         <h3 className="text-lg font-semibold text-slate-950">Ask an agent</h3>
         <div className="mt-4 flex flex-col gap-3 sm:flex-row">
           <input
@@ -302,7 +303,7 @@ export default function AgentsPage() {
         </div>
       </section>
 
-      <section className="rounded border border-slate-200 bg-white/85 p-6 shadow-[0_22px_55px_rgba(15,23,42,0.08)] backdrop-blur">
+      <section className="glass-panel rounded p-6">
         <h3 className="text-lg font-semibold text-slate-950">Review a GitHub repository</h3>
         <p className="mt-2 text-sm leading-6 text-slate-600">
           Paste a GitHub repository link and the agent will scan accessible source files for vulnerabilities, implementation risks, and heuristic syntax quality across mixed-language stacks.
@@ -350,6 +351,7 @@ export default function AgentsPage() {
       {(loading || streamEvents.length > 0) && <StreamProgress events={streamEvents} loading={loading} />}
       {result && <ResultRenderer result={result} />}
     </div>
+    </>
   );
 }
 
@@ -359,10 +361,10 @@ function StreamProgress({ events, loading }: { events: AgentStreamEvent[]; loadi
   const error = events.find((event) => event.type === 'error');
 
   return (
-    <section className="rounded border border-slate-200 bg-white/90 p-5 shadow-[0_22px_55px_rgba(15,23,42,0.08)] backdrop-blur">
+    <section className="glass-panel rounded p-5">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.24em] text-sky-600">
+          <p className="eyebrow">
             {error ? 'Stream error' : loading ? 'Streaming response' : 'Stream complete'}
           </p>
           <h3 className="mt-2 text-lg font-semibold text-slate-950">
@@ -421,10 +423,10 @@ function RepositoryReviewReport({ review }: { review: RepositoryReview }) {
   const structure = review.project_structure || {};
 
   return (
-    <section className="rounded border border-slate-200 bg-white/90 p-6 shadow-[0_22px_55px_rgba(15,23,42,0.08)] backdrop-blur">
+    <section className="glass-panel rounded p-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.28em] text-violet-600">Repository SAST report</p>
+          <p className="eyebrow">Repository SAST report</p>
           <h3 className="mt-2 break-words text-xl font-semibold text-slate-950">
             {review.repository.metadata?.full_name || review.repository.url}
           </h3>
@@ -434,8 +436,8 @@ function RepositoryReviewReport({ review }: { review: RepositoryReview }) {
           </p>
         </div>
         <div className={cx('min-w-[116px] rounded-sm px-5 py-4 text-center', scoreTone(scores.overall_percent))}>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em]">Overall</p>
-          <p className="mt-1 text-3xl font-bold">{formatValue(scores.overall_percent)}%</p>
+          <p className="text-xs font-semibold">Overall</p>
+          <p className="mt-1 text-[28px] font-semibold">{formatValue(scores.overall_percent)}%</p>
         </div>
       </div>
 
@@ -456,8 +458,8 @@ function RepositoryReviewReport({ review }: { review: RepositoryReview }) {
       <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {severityOrder.map((severity) => (
           <div key={severity} className={cx('rounded-sm border px-4 py-3', severityClass(severity))}>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em]">{severity}</p>
-            <p className="mt-1 text-2xl font-bold">{severityCounts[severity] || 0}</p>
+            <p className="text-xs font-semibold">{severity}</p>
+            <p className="mt-1 text-[20px] font-semibold">{severityCounts[severity] || 0}</p>
           </div>
         ))}
       </div>
@@ -468,7 +470,7 @@ function RepositoryReviewReport({ review }: { review: RepositoryReview }) {
           <div className="mt-3 overflow-hidden rounded-sm border border-slate-200">
             <div className="max-h-[520px] overflow-auto">
               <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead className="sticky top-0 bg-slate-50 text-left text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
+                <thead className="sticky top-0 bg-slate-50 text-left text-xs font-semibold text-slate-500">
                   <tr>
                     <th className="px-4 py-3">Severity</th>
                     <th className="px-4 py-3">Location</th>
@@ -575,7 +577,7 @@ function PromptAutomationReport({ result }: { result: any }) {
   const assignments = created.assignments || [];
 
   return (
-    <section className="rounded border border-slate-200 bg-white/90 p-6 shadow-[0_22px_55px_rgba(15,23,42,0.08)] backdrop-blur">
+    <section className="glass-panel rounded p-6">
       <SectionHeader eyebrow="Prompt automation" title="Execution result" subtitle={`Mode ${result.mode || 'fallback'} · ${result.workflow_engine || 'workflow'}`} />
       <div className="mt-5 grid gap-3 md:grid-cols-3">
         <MetricBlock label="Project" value={created.project?.project_key || 'None'} detail={created.project?.name} />
@@ -628,7 +630,7 @@ function WorkflowReport({ result }: { result: any }) {
   const pendingActions = result.pending_actions || [];
 
   return (
-    <section className="rounded border border-slate-200 bg-white/90 p-6 shadow-[0_22px_55px_rgba(15,23,42,0.08)] backdrop-blur">
+    <section className="glass-panel rounded p-6">
       <SectionHeader eyebrow={result.agent || 'Workflow'} title="Agent result" subtitle={result.error ? `Error: ${result.error}` : 'Completed'} />
 
       {output.executive ? (
@@ -687,7 +689,7 @@ function WorkflowReport({ result }: { result: any }) {
 function GenericReport({ result, title }: { result: any; title: string }) {
   const entries = Object.entries(result || {}).filter(([, value]) => typeof value !== 'object' || value === null).slice(0, 12);
   return (
-    <section className="rounded border border-slate-200 bg-white/90 p-6 shadow-[0_22px_55px_rgba(15,23,42,0.08)] backdrop-blur">
+    <section className="glass-panel rounded p-6">
       <SectionHeader eyebrow="Agent output" title={title} />
       {entries.length ? (
         <div className="mt-5 grid gap-3 md:grid-cols-3">
@@ -704,7 +706,7 @@ function GenericReport({ result, title }: { result: any; title: string }) {
 function SectionHeader({ eyebrow, title, subtitle }: { eyebrow: string; title: string; subtitle?: string }) {
   return (
     <div>
-      <p className="text-xs font-semibold uppercase tracking-[0.28em] text-sky-600">{eyebrow}</p>
+      <p className="eyebrow">{eyebrow}</p>
       <h3 className="mt-2 text-xl font-semibold text-slate-950">{title}</h3>
       {subtitle ? <p className="mt-2 text-sm text-slate-600">{subtitle}</p> : null}
     </div>
@@ -724,7 +726,7 @@ function ScoreMetric({ label, value }: { label: string; value?: number }) {
   return (
     <div className="rounded-sm border border-slate-200 bg-slate-50 p-4">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">{label}</p>
+        <p className="text-xs font-semibold text-slate-500">{label}</p>
         <span className={cx('rounded-full px-2 py-1 text-xs font-semibold', scoreTone(value))}>{formatValue(value)}%</span>
       </div>
       <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-200">
@@ -737,7 +739,7 @@ function ScoreMetric({ label, value }: { label: string; value?: number }) {
 function MetricBlock({ label, value, detail }: { label: string; value: any; detail?: string }) {
   return (
     <div className="rounded-sm border border-slate-200 bg-slate-50 p-4">
-      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">{label}</p>
+      <p className="text-xs font-semibold text-slate-500">{label}</p>
       <p className="mt-2 break-words text-lg font-semibold text-slate-950">{formatValue(value)}</p>
       {detail ? <p className="mt-1 text-xs text-slate-500">{detail}</p> : null}
     </div>

@@ -2,40 +2,87 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
+import { authAPI, SsoConfig } from '@/lib/api';
 import { BrandMark } from '@/components/BrandMark';
+import { KeyIcon } from '@heroicons/react/24/outline';
+
+/** Only same-site paths, so a crafted link cannot bounce the user elsewhere after sign-in. */
+function nextPath(): string {
+  const next = new URLSearchParams(window.location.search).get('next');
+  // Only a path on this site. "//host" and "/\host" both mean another site to a
+  // browser, which would make the sign-in page an open redirect for phishing.
+  return next && /^\/(?![\/\\])/.test(next) && !/[\u0000-\u001f]/.test(next) ? next : '/';
+}
+
+const INPUT =
+  'block w-full rounded-sm border border-slate-200 bg-slate-50 px-4 py-3 text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-100';
 
 export default function LoginPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [mfaToken, setMfaToken] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const { login } = useAuth();
+  const [sso, setSso] = useState<SsoConfig | null>(null);
+  const { login, verifyMfa, authError } = useAuth();
   const router = useRouter();
+
+  useEffect(() => {
+    // A failed SSO sign-in comes back here with the reason in the query string.
+    const params = new URLSearchParams(window.location.search);
+    const ssoError = params.get('sso_error');
+    if (ssoError) setError(ssoError);
+    authAPI
+      .ssoConfig()
+      .then((response) => setSso(response.data))
+      .catch(() => setSso({ enabled: false, display_name: '', password_login: true, self_registration: false }));
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setIsLoading(true);
-
-    const success = await login(username, password);
-    if (success) {
-      router.push('/');
-    } else {
-      setError('Invalid username or password');
+    const outcome = await login(username, password);
+    if (outcome.status === 'ok') {
+      router.push(nextPath());
+    } else if (outcome.status === 'mfa') {
+      setMfaToken(outcome.mfaToken);
+      setPassword('');
     }
     setIsLoading(false);
   };
 
+  const handleCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaToken) return;
+    setError('');
+    setIsLoading(true);
+    if (await verifyMfa(mfaToken, code)) {
+      router.push(nextPath());
+    } else {
+      setCode('');
+    }
+    setIsLoading(false);
+  };
+
+  const startSso = () => {
+    window.location.href = authAPI.ssoLoginUrl(nextPath());
+  };
+
+  const passwordLogin = sso?.password_login ?? true;
+  const message = error || authError;
+
   return (
     <main className="flex min-h-screen items-center justify-center px-4 py-10 sm:px-6">
-      <div className="grid w-full max-w-5xl overflow-hidden rounded border border-slate-200/80 bg-white/70 shadow-[0_30px_80px_rgba(15,23,42,0.12)] backdrop-blur xl:grid-cols-[1.1fr_0.9fr]">
+      <div className="grid w-full max-w-5xl overflow-hidden rounded-md border border-[color:var(--line)] bg-[color:var(--surface)] shadow-[var(--elevation-16)] xl:grid-cols-[1.1fr_0.9fr]">
         <section className="relative hidden overflow-hidden bg-[#201f1e] px-10 py-12 text-white xl:flex xl:flex-col xl:justify-between">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(59,130,246,0.28),_transparent_35%),radial-gradient(circle_at_bottom_left,_rgba(16,185,129,0.2),_transparent_30%)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,_rgba(0,120,212,0.35),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(0,120,212,0.15),_transparent_40%)]" />
           <div className="relative">
             <BrandMark compact className="text-white" />
-            <h1 className="mt-8 max-w-md text-5xl font-semibold leading-tight">
+            <h1 className="mt-8 max-w-md text-[32px] font-semibold leading-10">
               Keep projects moving without losing the thread.
             </h1>
             <p className="mt-5 max-w-md text-base leading-7 text-slate-300">
@@ -45,12 +92,12 @@ export default function LoginPage() {
 
           <div className="relative grid grid-cols-2 gap-4 text-sm text-slate-200">
             <div className="rounded-sm border border-white/10 bg-white/5 p-4">
-              <p className="text-3xl font-semibold text-white">24</p>
-              <p className="mt-1 text-slate-300">active sprints monitored</p>
+              <p className="text-base font-semibold text-white">Backlogs &amp; sprints</p>
+              <p className="mt-1 text-slate-300">Epics, features, stories and tasks in one ordered backlog</p>
             </div>
             <div className="rounded-sm border border-white/10 bg-white/5 p-4">
-              <p className="text-3xl font-semibold text-white">99.2%</p>
-              <p className="mt-1 text-slate-300">workflow completion rate</p>
+              <p className="text-base font-semibold text-white">Boards &amp; wiki</p>
+              <p className="mt-1 text-slate-300">Kanban boards, taskboards and project documentation</p>
             </div>
           </div>
         </section>
@@ -60,10 +107,10 @@ export default function LoginPage() {
             <div className="flex items-center gap-4">
               <BrandMark showWordmark={false} />
               <div>
-                <p className="text-sm font-medium uppercase tracking-[0.24em] text-slate-500">
+                <p className="eyebrow">
                   Welcome back
                 </p>
-                <h2 className="mt-1 text-3xl font-semibold text-slate-950">
+                <h2 className="mt-1 text-[24px] font-semibold leading-8 text-slate-950">
                   Sign in to ZYRAA
                 </h2>
               </div>
@@ -73,76 +120,155 @@ export default function LoginPage() {
               Use your account to open boards, manage project health, and keep delivery on track.
             </p>
 
-            <div className="mt-8 rounded border border-slate-200 bg-white p-6 shadow-[0_18px_50px_rgba(15,23,42,0.08)] sm:p-8">
-              <form className="space-y-5" onSubmit={handleSubmit}>
-                {error && (
-                  <div className="rounded-sm border border-red-200 bg-red-50 px-4 py-3">
-                    <p className="text-sm font-medium text-red-700">{error}</p>
-                  </div>
-                )}
-
-                <div>
-                  <label htmlFor="username" className="block text-sm font-medium text-slate-700">
-                    Username
-                  </label>
-                  <div className="mt-2">
-                    <input
-                      id="username"
-                      name="username"
-                      type="text"
-                      required
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      className="block w-full rounded-sm border border-slate-200 bg-slate-50 px-4 py-3 text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-100"
-                      placeholder="Enter your username"
-                    />
-                  </div>
+            <div className="mt-8 rounded border border-slate-200 bg-white p-6 shadow-[var(--elevation-4)] sm:p-8">
+              {message && (
+                <div className="mb-5 rounded-sm border border-red-200 bg-red-50 px-4 py-3" role="alert">
+                  <p className="text-sm font-medium text-red-700">{message}</p>
                 </div>
+              )}
 
-                <div>
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="password" className="block text-sm font-medium text-slate-700">
-                      Password
+              {mfaToken ? (
+                <form className="space-y-5" onSubmit={handleCode}>
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900">Verify it&apos;s you</p>
+                    <p className="mt-1 text-sm leading-6 text-slate-600">
+                      Enter the 6-digit code from your authenticator app. Lost your phone? Use one of your recovery codes instead.
+                    </p>
+                  </div>
+                  <div>
+                    <label htmlFor="code" className="block text-sm font-medium text-slate-700">
+                      Code
                     </label>
-                    <span className="text-xs font-medium uppercase tracking-[0.2em] text-slate-400">
-                      Secure access
-                    </span>
-                  </div>
-                  <div className="mt-2">
                     <input
-                      id="password"
-                      name="password"
-                      type="password"
+                      id="code"
+                      name="code"
                       required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="block w-full rounded-sm border border-slate-200 bg-slate-50 px-4 py-3 text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-100"
-                      placeholder="Enter your password"
+                      autoFocus
+                      autoComplete="one-time-code"
+                      inputMode="text"
+                      maxLength={11}
+                      value={code}
+                      onChange={(e) => setCode(e.target.value.trim())}
+                      className={`${INPUT} mt-2 font-mono tracking-[0.3em]`}
+                      placeholder="123456"
                     />
                   </div>
-                </div>
+                  <button
+                    type="submit"
+                    disabled={isLoading || code.length < 6}
+                    className="button-primary inline-flex w-full items-center justify-center rounded-sm px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed"
+                  >
+                    {isLoading ? 'Verifying...' : 'Verify'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMfaToken(null);
+                      setCode('');
+                      setError('');
+                    }}
+                    className="w-full text-center text-sm font-medium text-slate-600 hover:text-slate-900"
+                  >
+                    Use a different account
+                  </button>
+                </form>
+              ) : (
+                <>
+                  {sso?.enabled ? (
+                    <button
+                      type="button"
+                      onClick={startSso}
+                      className="inline-flex w-full items-center justify-center gap-3 rounded-sm border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-slate-50"
+                    >
+                      {/microsoft|entra|azure/i.test(sso.display_name) ? (
+                      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 21 21">
+                        <rect x="1" y="1" width="9" height="9" fill="#f25022" />
+                        <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
+                        <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
+                        <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
+                      </svg>
+                      ) : (
+                        <KeyIcon aria-hidden="true" className="h-4 w-4 text-slate-500" />
+                      )}
+                      Sign in with {sso.display_name || 'single sign-on'}
+                    </button>
+                  ) : null}
 
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="button-primary inline-flex w-full items-center justify-center rounded-sm px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed"
-                >
-                  {isLoading ? 'Signing in...' : 'Sign in'}
-                </button>
-              </form>
+                  {sso?.enabled && passwordLogin ? (
+                    <div className="my-6 flex items-center gap-4 text-xs text-slate-400">
+                      <div className="h-px flex-1 bg-slate-200" />
+                      <span>Or</span>
+                      <div className="h-px flex-1 bg-slate-200" />
+                    </div>
+                  ) : null}
 
-              <div className="mt-6 flex items-center gap-4 text-xs uppercase tracking-[0.24em] text-slate-400">
-                <div className="h-px flex-1 bg-slate-200" />
-                <span>Or</span>
-                <div className="h-px flex-1 bg-slate-200" />
-              </div>
+                  {passwordLogin ? (
+                    <form className="space-y-5" onSubmit={handleSubmit}>
+                      <div>
+                        <label htmlFor="username" className="block text-sm font-medium text-slate-700">
+                          Username
+                        </label>
+                        <input
+                          id="username"
+                          name="username"
+                          type="text"
+                          required
+                          autoComplete="username"
+                          value={username}
+                          onChange={(e) => setUsername(e.target.value)}
+                          className={`${INPUT} mt-2`}
+                          placeholder="Enter your username"
+                        />
+                      </div>
 
+                      <div>
+                        <label htmlFor="password" className="block text-sm font-medium text-slate-700">
+                          Password
+                        </label>
+                        <input
+                          id="password"
+                          name="password"
+                          type="password"
+                          required
+                          autoComplete="current-password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          className={`${INPUT} mt-2`}
+                          placeholder="Enter your password"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={isLoading}
+                        className="button-primary inline-flex w-full items-center justify-center rounded-sm px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed"
+                      >
+                        {isLoading ? 'Signing in...' : 'Sign in'}
+                      </button>
+                    </form>
+                  ) : (
+                    <details className="mt-6 text-sm text-slate-500">
+                      <summary className="cursor-pointer">Administrator sign-in</summary>
+                      <form className="mt-4 space-y-4" onSubmit={handleSubmit}>
+                        <input aria-label="Username" required autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} className={INPUT} placeholder="Username" />
+                        <input aria-label="Password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={INPUT} placeholder="Password" />
+                        <button type="submit" disabled={isLoading} className="button-primary inline-flex w-full items-center justify-center rounded-sm px-4 py-3 text-sm font-semibold">
+                          {isLoading ? 'Signing in...' : 'Sign in'}
+                        </button>
+                      </form>
+                    </details>
+                  )}
+                </>
+              )}
+
+              {passwordLogin && sso?.self_registration && !mfaToken ? (
               <p className="mt-6 text-center text-sm text-slate-600">
                 Don&apos;t have an account?{' '}
                 <Link href="/register" className="font-semibold text-blue-600 transition hover:text-blue-500">
                   Sign up here
                 </Link>
               </p>
+              ) : null}
             </div>
           </div>
         </section>

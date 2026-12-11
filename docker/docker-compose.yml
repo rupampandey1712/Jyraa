@@ -29,28 +29,59 @@ services:
     networks:
       - jira-network
 
+  # Applies schema upgrades once, before any web instance starts, so several
+  # backend replicas never race to alter the same tables.
+  migrate:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    environment: &backend-env
+      - DATABASE_SERVER=mssql+pyodbc://sa:${MSSQL_SA_PASSWORD:-YourStrongPassw0rd!}@sqlserver:1433/JiraDB?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes
+      - DATABASE_NAME=JiraDB
+      # Required: there is deliberately no default. Generate one with
+      #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in docker/.env}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost,http://localhost:3000}
+      - RUN_MIGRATIONS_ON_STARTUP=false
+      # Only nginx (pinned below) may report the client address. Requests sent
+      # straight to the published API port cannot spoof X-Forwarded-For.
+      - TRUSTED_PROXIES=172.28.0.10
+      - SELF_REGISTRATION_ENABLED=${SELF_REGISTRATION_ENABLED:-false}
+      - PROJECT_CREATION=${PROJECT_CREATION:-admins}
+      - UPLOAD_DIR=/app/uploads/attachments
+      - MCP_API_TOKEN=${MCP_API_TOKEN:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USERNAME=${SMTP_USERNAME:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+    command: ["python", "-m", "app.migrate"]
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    networks:
+      - jira-network
+
   backend:
     build:
       context: ../backend
       dockerfile: Dockerfile
     container_name: jira-backend
-    environment:
-      - DATABASE_SERVER=mssql+pyodbc://sa:${MSSQL_SA_PASSWORD:-YourStrongPassw0rd!}@sqlserver:1433/JiraDB?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes
-      - DATABASE_NAME=JiraDB
-      - SECRET_KEY=${SECRET_KEY:-your-secret-key-change-in-production}
-      - SMTP_HOST=${SMTP_HOST:-}
-      - SMTP_PORT=${SMTP_PORT:-587}
-      - SMTP_USERNAME=${SMTP_USERNAME:-}
-      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+    environment: *backend-env
     ports:
       - "8000:8000"
     depends_on:
-      sqlserver:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_started
     volumes:
       - ../uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     networks:
       - jira-network
 
@@ -85,7 +116,9 @@ services:
       - backend
       - frontend
     networks:
-      - jira-network
+      jira-network:
+        # Fixed so the backend can trust this one address in TRUSTED_PROXIES.
+        ipv4_address: 172.28.0.10
 
 volumes:
   sqlserver_data:
@@ -96,3 +129,6 @@ volumes:
 networks:
   jira-network:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16

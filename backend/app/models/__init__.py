@@ -40,6 +40,13 @@ issue_sprints = Table(
 class User(Base):
     __tablename__ = "users"
 
+    @property
+    def can_create_projects(self) -> bool:
+        """PROJECT_CREATION decides: administrators only (the default) or everyone."""
+        from app.config import settings
+
+        return bool(self.is_admin) or settings.anyone_can_create_projects
+
     user_id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
@@ -47,6 +54,24 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
     avatar_url: Mapped[Optional[str]] = mapped_column(String(500))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Organization administrator. Granted explicitly; the only exception is the
+    # first account on an empty database, so a new installation has one.
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Bumped to revoke every session token issued before the change.
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Authenticator app (TOTP). The secret is encrypted; while mfa_enabled is
+    # false a stored secret is an enrolment that has not been confirmed yet.
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    mfa_secret: Mapped[Optional[str]] = mapped_column(String(255))
+    # JSON list of keyed hashes; each recovery code works once.
+    mfa_recovery_codes: Mapped[Optional[str]] = mapped_column(Text)
+    # The last accepted TOTP time step, so a code cannot be replayed.
+    mfa_last_used_step: Mapped[Optional[int]] = mapped_column(Integer)
+    # How the account was created: None for a password account, "oidc" for SSO.
+    auth_provider: Mapped[Optional[str]] = mapped_column(String(50))
+    # "<issuer>|<subject>" of the linked SSO identity. Not a unique constraint:
+    # SQL Server allows only one NULL in a unique column. Uniqueness is kept in code.
+    external_subject: Mapped[Optional[str]] = mapped_column(String(255), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
@@ -73,6 +98,8 @@ class Project(Base):
     lead_user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"))
     project_type: Mapped[str] = mapped_column(String(50), default="software")
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Highest work item number ever issued, so keys are never reused or raced.
+    last_issue_number: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
@@ -205,7 +232,39 @@ class Issue(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
+    # Azure DevOps style work tracking. These columns are added to existing
+    # databases by app.migrations, since create_all never alters a table.
+    # The self reference deliberately has no ON DELETE action: SQL Server rejects
+    # cascading paths on a self-referencing key, so children are unparented in code.
+    parent_issue_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("issues.issue_id"))
+    area_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("area_paths.area_id"))
+    iteration_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("iterations.iteration_id"))
+    story_points: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2))
+    stack_rank: Mapped[Optional[float]] = mapped_column(Float)
+    acceptance_criteria: Mapped[Optional[str]] = mapped_column(Text)
+    repro_steps: Mapped[Optional[str]] = mapped_column(Text)
+    reason: Mapped[Optional[str]] = mapped_column(String(100))
+    activity: Mapped[Optional[str]] = mapped_column(String(50))
+    value_area: Mapped[Optional[str]] = mapped_column(String(50))
+    risk: Mapped[Optional[str]] = mapped_column(String(30))
+    severity: Mapped[Optional[str]] = mapped_column(String(30))
+    start_date: Mapped[Optional[date]] = mapped_column(Date)
+    target_date: Mapped[Optional[date]] = mapped_column(Date)
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # Revision, incremented on every save. Two saves of the same revision
+    # conflict instead of the later one silently overwriting the earlier.
+    rev: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    # Soft delete: deleted items sit in the recycle bin until restored or purged.
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    deleted_by: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.user_id"))
+
+    __mapper_args__ = {"version_id_col": rev}
+
     # Relationships
+    parent = relationship("Issue", remote_side=[issue_id], foreign_keys=[parent_issue_id], back_populates="children")
+    children = relationship("Issue", foreign_keys=[parent_issue_id], back_populates="parent")
+    area = relationship("AreaPath", foreign_keys=[area_id])
+    iteration = relationship("Iteration", foreign_keys=[iteration_id])
     project = relationship("Project", back_populates="issues")
     issue_type = relationship("IssueType", back_populates="issues")
     priority = relationship("IssuePriority", back_populates="issues")
@@ -696,6 +755,103 @@ class EmailQueue(Base):
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
+class AreaPath(Base):
+    """A node in a project's area tree (Project\\Team\\Component).
+
+    Every project has exactly one root, named after the project, which is what a
+    work item falls back to when no area has been chosen.
+    """
+
+    __tablename__ = "area_paths"
+
+    area_id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    parent_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("area_paths.area_id"))
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class Iteration(Base):
+    """A node in a project's iteration tree. Leaf nodes with dates are sprints."""
+
+    __tablename__ = "iterations"
+
+    iteration_id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    parent_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("iterations.iteration_id"))
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    start_date: Mapped[Optional[date]] = mapped_column(Date)
+    end_date: Mapped[Optional[date]] = mapped_column(Date)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class IterationCapacity(Base):
+    """One person's planned capacity for one sprint."""
+
+    __tablename__ = "iteration_capacity"
+    __table_args__ = (UniqueConstraint("iteration_id", "user_id", name="uq_iteration_capacity_user"),)
+
+    capacity_id: Mapped[int] = mapped_column(primary_key=True)
+    iteration_id: Mapped[int] = mapped_column(Integer, ForeignKey("iterations.iteration_id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
+    activity: Mapped[Optional[str]] = mapped_column(String(50))
+    capacity_per_day: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=0)
+    days_off: Mapped[int] = mapped_column(Integer, default=0)
+
+    user = relationship("User")
+
+
+class WikiPage(Base):
+    """A markdown page in a project wiki. Pages nest through parent_id."""
+
+    __tablename__ = "wiki_pages"
+
+    page_id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    parent_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("wiki_pages.page_id"))
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    content: Mapped[Optional[str]] = mapped_column(Text)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.user_id"))
+    updated_by: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.user_id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+    author = relationship("User", foreign_keys=[created_by])
+    editor = relationship("User", foreign_keys=[updated_by])
+
+
+class WorkItemQuery(Base):
+    """A saved work item query. The definition is a JSON clause list."""
+
+    __tablename__ = "work_item_queries"
+
+    query_id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    owner_user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.user_id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    folder: Mapped[str] = mapped_column(String(20), default="my")  # 'my' or 'shared'
+    definition: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+    owner = relationship("User")
+
+
+class RevokedToken(Base):
+    """A session token ended by signing out, refused until it would have expired anyway.
+
+    Rows are only needed until expires_at; sign-out prunes the expired ones.
+    """
+
+    __tablename__ = "revoked_tokens"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+
+
 class ApiRateLimit(Base):
     __tablename__ = "api_rate_limits"
 
@@ -705,3 +861,29 @@ class ApiRateLimit(Base):
     endpoint: Mapped[str] = mapped_column(String(200), nullable=False)
     request_count: Mapped[int] = mapped_column(Integer, default=1)
     window_start: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+# ---------------------------------------------------------------------------
+# Soft delete
+#
+# Deleted work items stay in the table (the recycle bin) but must disappear from
+# every list, search, board, chart and relationship. Filtering here, once, covers
+# the old /issues API, JQL, analytics, the agents and the MCP server alike.
+# Code that needs deleted rows passes execution_options(include_deleted=True).
+# ---------------------------------------------------------------------------
+
+from sqlalchemy import event as _event  # noqa: E402
+from sqlalchemy.orm import Session as _Session, with_loader_criteria as _with_loader_criteria  # noqa: E402
+
+
+@_event.listens_for(_Session, "do_orm_execute")
+def _hide_deleted_issues(state):
+    if (
+        state.is_select
+        and not state.is_column_load
+        and not state.is_relationship_load
+        and not state.execution_options.get("include_deleted", False)
+    ):
+        state.statement = state.statement.options(
+            _with_loader_criteria(Issue, lambda cls: cls.deleted_at.is_(None), include_aliases=True)
+        )

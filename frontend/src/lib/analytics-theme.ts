@@ -1,3 +1,4 @@
+import { parseApiDate } from '@/lib/work';
 /**
  * Chart tokens for the analytics surfaces.
  *
@@ -11,15 +12,19 @@
  * legend, direct labels, or a table view.
  */
 
-export const surface = '#ffffff';
+/*
+ * Neutrals are theme variables, so axes, gridlines and labels follow light or
+ * dark mode. SVG fill and stroke accept var(), as do inline styles.
+ */
+export const surface = 'var(--surface)';
 
 export const ink = {
-  primary: '#201f1e',
-  secondary: '#605e5c',
-  muted: '#a19f9d',
-  grid: '#edebe9',
-  axis: '#d2d0ce',
-  border: '#e1dfdd',
+  primary: 'var(--text-primary)',
+  secondary: 'var(--text-secondary)',
+  muted: 'var(--text-disabled)',
+  grid: 'var(--neutral-8)',
+  axis: 'var(--neutral-20)',
+  border: 'var(--line)',
 } as const;
 
 /** Fixed categorical order. Assign by slot; never cycle past the last one. */
@@ -46,10 +51,11 @@ export const categoryColor: Record<string, string> = {
   done: flowRamp[3],
 };
 
+/** Azure DevOps state categories. */
 export const categoryLabel: Record<string, string> = {
-  todo: 'To do',
-  inprogress: 'In progress',
-  done: 'Done',
+  todo: 'Proposed',
+  inprogress: 'In Progress',
+  done: 'Completed',
 };
 
 /** Pick the colour for a stage by its position in the ordered workflow. */
@@ -78,8 +84,8 @@ export const gridProps = {
 } as const;
 
 export function formatDay(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
+  const parsed = parseApiDate(value);
+  if (!parsed) return value;
   return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 

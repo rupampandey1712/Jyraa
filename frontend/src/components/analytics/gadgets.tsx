@@ -46,14 +46,14 @@ export interface GadgetDefinition {
  */
 export const GADGET_DEFINITIONS: GadgetDefinition[] = [
   { type: 'overview', label: 'Delivery overview', description: 'Open work, intake, completion, and cycle time.', scope: 'project', span: 12 },
-  { type: 'cumulative_flow', label: 'Cumulative flow', description: 'Issues per status per day.', scope: 'project', span: 8 },
-  { type: 'status_breakdown', label: 'Status breakdown', description: 'Where every issue sits right now.', scope: 'project', span: 4 },
-  { type: 'control_chart', label: 'Control chart', description: 'Cycle time per completed issue.', scope: 'project', span: 8 },
-  { type: 'aging_wip', label: 'Aging work in progress', description: 'In-flight issues by age.', scope: 'project', span: 4 },
+  { type: 'cumulative_flow', label: 'Cumulative flow', description: 'Work items per state per day.', scope: 'project', span: 8 },
+  { type: 'status_breakdown', label: 'State breakdown', description: 'Where every work item is right now.', scope: 'project', span: 4 },
+  { type: 'control_chart', label: 'Control chart', description: 'Cycle time per closed work item.', scope: 'project', span: 8 },
+  { type: 'aging_wip', label: 'Aging work in progress', description: 'Active work items by age.', scope: 'project', span: 4 },
   { type: 'created_vs_resolved', label: 'Created vs resolved', description: 'Intake against completion.', scope: 'project', span: 6 },
-  { type: 'open_backlog', label: 'Open backlog', description: 'Issues still open over time.', scope: 'project', span: 6 },
-  { type: 'throughput', label: 'Throughput', description: 'Issues completed per week by type.', scope: 'project', span: 6 },
-  { type: 'workload', label: 'Workload by assignee', description: 'Open issues per person.', scope: 'project', span: 6 },
+  { type: 'open_backlog', label: 'Open backlog', description: 'Work items still open over time.', scope: 'project', span: 6 },
+  { type: 'throughput', label: 'Throughput', description: 'Work items closed per week by type.', scope: 'project', span: 6 },
+  { type: 'workload', label: 'Workload by assignee', description: 'Open work items per person.', scope: 'project', span: 6 },
   { type: 'epic_progress', label: 'Epic progress', description: 'Completion of each epic.', scope: 'project', span: 6 },
   { type: 'velocity', label: 'Velocity', description: 'Committed against completed per sprint.', scope: 'board', span: 6 },
 ];

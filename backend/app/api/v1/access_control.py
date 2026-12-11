@@ -11,6 +11,17 @@ def require_project_access(db: Session, current_user: User, project_id: int) -> 
     raise HTTPException(status_code=403, detail="Project access required")
 
 
+def project_member_ids(db: Session, project_id: int) -> set[int]:
+    """Everyone holding a role on the project, plus its lead."""
+    from app.models import ProjectRole
+
+    ids = {user_id for (user_id,) in db.query(ProjectRole.user_id).filter(ProjectRole.project_id == project_id).all()}
+    project = db.query(Project).filter(Project.project_id == project_id).first()
+    if project is not None and project.lead_user_id:
+        ids.add(project.lead_user_id)
+    return ids
+
+
 def require_project_permission(db: Session, current_user: User, project_id: int, permission_key: str) -> None:
     project = db.query(Project).filter(Project.project_id == project_id).first()
     if not project:

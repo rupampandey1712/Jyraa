@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { analyticsAPI, boardAPI, projectAPI } from '@/lib/api';
+import { analyticsAPI, projectAPI } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
-import { Board, Project, Sprint } from '@/types';
+import { useOptionalProject } from '@/components/work/ProjectContext';
+import { Project } from '@/types';
 import {
   AgingWip,
   ControlChart as ControlChartData,
@@ -56,16 +57,15 @@ interface ProjectAnalytics {
 export default function AnalyticsPage() {
   const { token } = useAuth();
   const router = useRouter();
+  // Inside a project route the page is scoped to that project.
+  const scopedProjectId = useOptionalProject()?.project?.project_id ?? null;
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<number | null>(null);
   const [days, setDays] = useState(30);
 
   const [data, setData] = useState<ProjectAnalytics | null>(null);
-  const [boards, setBoards] = useState<Board[]>([]);
-  const [boardId, setBoardId] = useState<number | null>(null);
   const [velocity, setVelocity] = useState<Velocity | null>(null);
-  const [sprints, setSprints] = useState<Sprint[]>([]);
   const [sprintId, setSprintId] = useState<number | null>(null);
   const [burndown, setBurndown] = useState<Burndown | null>(null);
 
@@ -82,13 +82,13 @@ export default function AnalyticsPage() {
         const response = await projectAPI.getAll({ limit: 100 });
         const items = response.data as Project[];
         setProjects(items);
-        setProjectId((current) => current ?? items[0]?.project_id ?? null);
+        setProjectId((current) => current ?? scopedProjectId ?? items[0]?.project_id ?? null);
       } catch (caught) {
         setError(describeRequestFailure(caught, 'Could not load projects.'));
         setLoading(false);
       }
     })();
-  }, [token, router]);
+  }, [token, router, scopedProjectId]);
 
   const loadProjectAnalytics = useCallback(async (id: number, windowDays: number) => {
     setLoading(true);
@@ -127,48 +127,27 @@ export default function AnalyticsPage() {
     void loadProjectAnalytics(projectId, days);
   }, [projectId, days, loadProjectAnalytics]);
 
-  // Boards and sprints drive the two charts that are scoped to a delivery cadence
-  // rather than to the project as a whole.
+  // Velocity and burndown follow the project's sprints: the iterations the
+  // Sprints hub plans with. The velocity rows double as the sprint picker.
   useEffect(() => {
     if (projectId === null) return;
+    setVelocity(null);
+    setSprintId(null);
     void (async () => {
       try {
-        const response = await boardAPI.getByProject(projectId);
-        const items = response.data as Board[];
-        setBoards(items);
-        setBoardId(items[0]?.board_id ?? null);
+        const response = await analyticsAPI.projectVelocity(projectId);
+        const result = response.data as Velocity;
+        setVelocity(result);
+        const rows = result.sprints;
+        const current = rows.find((sprint) => sprint.status === 'active') ?? rows[rows.length - 1];
+        setSprintId(current?.sprint_id ?? null);
       } catch {
-        setBoards([]);
-        setBoardId(null);
+        setVelocity(null);
       }
     })();
   }, [projectId]);
 
-  useEffect(() => {
-    if (boardId === null) {
-      setVelocity(null);
-      setSprints([]);
-      setSprintId(null);
-      return;
-    }
-    void (async () => {
-      try {
-        const [velocityResponse, sprintResponse] = await Promise.all([
-          analyticsAPI.velocity(boardId),
-          boardAPI.getSprints(boardId),
-        ]);
-        setVelocity(velocityResponse.data);
-        const items = (sprintResponse.data as Sprint[]) ?? [];
-        setSprints(items);
-        const active = items.find((sprint) => sprint.sprint_status === 'active') ?? items[items.length - 1];
-        setSprintId(active?.sprint_id ?? null);
-      } catch {
-        setVelocity(null);
-        setSprints([]);
-        setSprintId(null);
-      }
-    })();
-  }, [boardId]);
+  const sprints = velocity?.sprints ?? [];
 
   useEffect(() => {
     if (sprintId === null) {
@@ -177,7 +156,7 @@ export default function AnalyticsPage() {
     }
     void (async () => {
       try {
-        const response = await analyticsAPI.burndown(sprintId);
+        const response = await analyticsAPI.iterationBurndown(sprintId);
         setBurndown(response.data);
       } catch {
         setBurndown(null);
@@ -192,16 +171,14 @@ export default function AnalyticsPage() {
 
   return (
     <div className="space-y-6">
-      <section className="hero-panel rounded p-6">
-        <p className="eyebrow text-sky-600">Delivery analytics</p>
-        <h2 className="app-title mt-2 text-3xl font-semibold text-slate-950">Flow and throughput</h2>
-        <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
+      <section>
+        <p className="max-w-3xl text-[13px] leading-5 text-slate-600">
           Cycle time, cumulative flow, intake against completion, and sprint burndown — computed from recorded
-          status transitions rather than point-in-time snapshots.
+          state changes rather than point-in-time snapshots.
         </p>
 
         <div className="mt-5 flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+          <label className={`${scopedProjectId ? 'hidden' : 'flex'} items-center gap-2 text-xs font-medium text-slate-600`}>
             Project
             <select
               value={projectId ?? ''}
@@ -230,23 +207,6 @@ export default function AnalyticsPage() {
             ))}
           </div>
 
-          {boards.length > 0 ? (
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-              Board
-              <select
-                value={boardId ?? ''}
-                onChange={(event) => setBoardId(Number(event.target.value))}
-                className="rounded-sm border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-              >
-                {boards.map((board) => (
-                  <option key={board.board_id} value={board.board_id}>
-                    {board.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-
           {sprints.length > 0 ? (
             <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
               Sprint
@@ -258,6 +218,7 @@ export default function AnalyticsPage() {
                 {sprints.map((sprint) => (
                   <option key={sprint.sprint_id} value={sprint.sprint_id}>
                     {sprint.name}
+                    {sprint.status === 'active' ? ' (current)' : ''}
                   </option>
                 ))}
               </select>

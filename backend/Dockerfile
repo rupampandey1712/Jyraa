@@ -21,4 +21,12 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Several worker processes so one slow request cannot stall the rest. Each
+# worker keeps its own rate-limit counters; background tasks are claimed
+# atomically, so running the worker thread in every process is safe.
+ENV WEB_CONCURRENCY=2
+# --no-proxy-headers: uvicorn must not rewrite the client address from
+# X-Forwarded-For (with --forwarded-allow-ips='*' anyone could pick their own
+# address and dodge rate limits and lockout). The app decides which proxies to
+# believe from TRUSTED_PROXIES.
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY} --no-proxy-headers"]

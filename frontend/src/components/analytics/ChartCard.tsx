@@ -43,7 +43,7 @@ export function ChartCard({
 
       {figure ? (
         <div className="mt-4 flex items-baseline gap-2">
-          <span className="text-3xl font-semibold tracking-tight text-slate-950">{figure}</span>
+          <span className="text-[28px] font-semibold leading-9 text-slate-950">{figure}</span>
           {figureLabel ? <span className="text-xs text-slate-500">{figureLabel}</span> : null}
         </div>
       ) : null}
@@ -75,7 +75,7 @@ export function CoverageNote({ coverage }: { coverage: Coverage }) {
   return (
     <p className="mt-4 border-t border-slate-200/80 pt-3 text-[0.7rem] leading-5 text-slate-500">
       <span className="font-semibold text-slate-600">{percent}% measured.</span>{' '}
-      {coverage.estimated} of {coverage.issues} issues have no recorded status history, so their
+      {coverage.estimated} of {coverage.issues} work items have no recorded state history, so their
       transition times are estimated from created and updated timestamps.
     </p>
   );
@@ -106,7 +106,7 @@ export function Legend({ items }: { items: { label: string; color: string; dashe
 /** Shared tooltip surface so hover reads identically across every chart. */
 export function TooltipShell({ title, rows }: { title: string; rows: { label: string; value: string; color?: string }[] }) {
   return (
-    <div className="rounded-sm border border-slate-200 bg-white px-3 py-2 shadow-[0_12px_28px_rgba(15,23,42,0.14)]">
+    <div className="rounded-sm border border-slate-200 bg-white px-3 py-2 shadow-[var(--elevation-8)]">
       <p className="text-xs font-semibold text-slate-900">{title}</p>
       <ul className="mt-1.5 space-y-1">
         {rows.map((row) => (

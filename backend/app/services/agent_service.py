@@ -26,6 +26,9 @@ from app.models import (
     UserAssignmentHistory,
     UserSkill,
 )
+from app.api.v1.access_control import require_project_permission
+from app.config import settings
+from fastapi import HTTPException
 from app.services.email_service import email_is_configured, send_issue_assignment_email
 from app.services.langchain_service import build_automation_plan_with_nim
 from app.services.code_analyzer import analyze_code_from_github, create_bugs_from_findings
@@ -139,8 +142,13 @@ def _score_user_for_issue(db: Session, user: User, issue: Issue, requirements: l
 
 
 def recommend_issue_assignee(db: Session, issue: Issue) -> dict[str, Any]:
+    from app.api.v1.access_control import project_member_ids
+
     requirements = ensure_issue_requirements(db, issue)
-    active_users = db.query(User).filter(User.is_active == True).all()
+    # Only the project's own people: recommending (and then assigning) someone
+    # outside it would hand them the item.
+    members = project_member_ids(db, issue.project_id)
+    active_users = db.query(User).filter(User.is_active == True, User.user_id.in_(members or [-1])).all()
     if not active_users:
         return {"best_assignee": None, "requirements": [], "candidates": []}
 
@@ -415,6 +423,7 @@ async def run_agentic_workflow(
     board_id: int | None = None,
     intent: str = "full_scan",
 ) -> dict[str, Any]:
+    _require_agent_access(db, user, issue_id=issue_id, board_id=board_id)
     state: AgentState = AgentState(
         db=db,
         current_user=user,
@@ -442,10 +451,39 @@ async def run_agentic_workflow(
     }
 
 
+def _require_agent_access(db: Session, user: User, *, issue_id: int | None, board_id: int | None) -> None:
+    """Agents act for the requesting user and may only read what that user can."""
+    from app.services.permission_service import check_project_access, has_admin_permissions
+
+    if has_admin_permissions(user):
+        return
+    if issue_id is not None:
+        issue = db.query(Issue).filter(Issue.issue_id == issue_id).first()
+        if issue is None or not (
+            user.user_id in {issue.assignee_user_id, issue.reporter_user_id}
+            or check_project_access(db, user.user_id, issue.project_id)
+        ):
+            raise PermissionError("You do not have access to that issue")
+    if board_id is not None:
+        board = db.query(Board).filter(Board.board_id == board_id).first()
+        if board is None or not check_project_access(db, user.user_id, board.project_id):
+            raise PermissionError("You do not have access to that board")
+
+
 async def run_conversational_agent(db: Session, user: User, message: str) -> dict[str, Any]:
+    from app.services.permission_service import visible_issue_condition, visible_project_ids, has_admin_permissions
+
     lower = message.lower()
-    issue = db.query(Issue).order_by(Issue.created_at.desc()).first()
-    board = db.query(Board).order_by(Board.created_at.desc()).first()
+    # "The latest issue/board" means the latest the user can see, never another project's.
+    issue_query = db.query(Issue)
+    condition = visible_issue_condition(db, user)
+    if condition is not None:
+        issue_query = issue_query.filter(condition)
+    issue = issue_query.order_by(Issue.created_at.desc()).first()
+    board_query = db.query(Board)
+    if not has_admin_permissions(user):
+        board_query = board_query.filter(Board.project_id.in_(visible_project_ids(db, user) or [-1]))
+    board = board_query.order_by(Board.created_at.desc()).first()
 
     if any(token in lower for token in ["assign", "who should work", "best person"]):
         result = await run_agentic_workflow(db, user, issue_id=issue.issue_id if issue else None, intent="assign")
@@ -505,7 +543,12 @@ def _create_project_from_plan(db: Session, current_user: User, project_plan: dic
 
     existing = db.query(Project).filter(Project.project_key == project_key).first()
     if existing:
+        # The plan names a project by key; the caller must be allowed to add work there.
+        require_project_permission(db, current_user, existing.project_id, "issue.create")
         return existing
+
+    if not (settings.anyone_can_create_projects or current_user.is_admin):
+        raise HTTPException(status_code=403, detail="Only organization administrators can create projects.")
 
     project = Project(
         project_key=project_key,
@@ -586,42 +629,37 @@ def _create_issue_from_plan(db: Session, current_user: User, project: Project | 
     return issue
 
 
-def _resolve_user_from_hint(db: Session, hint: str | None) -> User | None:
-    if not hint:
-        return None
+def _resolve_user_from_hint(db: Session, hint: str | None, project_id: int | None = None) -> User | None:
+    """The one project member a name from a prompt refers to, or None.
 
-    normalized = hint.strip()
-    if not normalized:
-        return None
+    The name comes from model output, which a prompt or document can steer, so it
+    is matched exactly (username, email or display name) and only among the
+    project's members: a plan can never hand work, and with it the item and an
+    email, to someone outside the project, and a vague name never resolves to
+    whoever happens to sort first.
+    """
+    from app.api.v1.access_control import project_member_ids
 
-    exact = (
+    normalized = (hint or "").strip().lstrip("@").lower()
+    if not normalized or project_id is None:
+        return None
+    members = project_member_ids(db, project_id)
+    if not members:
+        return None
+    matches = (
         db.query(User)
         .filter(
             User.is_active == True,
+            User.user_id.in_(members),
             or_(
-                func.lower(User.username) == normalized.lower(),
-                func.lower(User.email) == normalized.lower(),
+                func.lower(User.username) == normalized,
+                func.lower(User.email) == normalized,
+                func.lower(User.display_name) == normalized,
             ),
         )
-        .first()
+        .all()
     )
-    if exact:
-        return exact
-
-    like = f"%{normalized}%"
-    return (
-        db.query(User)
-        .filter(
-            User.is_active == True,
-            or_(
-                User.username.ilike(like),
-                User.display_name.ilike(like),
-                User.email.ilike(like),
-            ),
-        )
-        .order_by(User.display_name.asc(), User.username.asc())
-        .first()
-    )
+    return matches[0] if len(matches) == 1 else None
 
 
 def _assign_issue_and_notify(db: Session, issue: Issue | None, issue_plan: dict[str, Any], email_plan: dict[str, Any]) -> dict[str, Any]:
@@ -630,7 +668,7 @@ def _assign_issue_and_notify(db: Session, issue: Issue | None, issue_plan: dict[
 
     requested_hint = issue_plan.get("assignee_username")
     auto_assign = bool(issue_plan.get("auto_assign"))
-    requested_user = _resolve_user_from_hint(db, requested_hint)
+    requested_user = _resolve_user_from_hint(db, requested_hint, issue.project_id)
     recommendation = None
 
     if requested_user:

@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { authAPI } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { BrandMark } from '@/components/BrandMark';
 
@@ -16,7 +17,15 @@ export default function RegisterPage() {
   });
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const { register } = useAuth();
+  const { register, authError } = useAuth();
+  // null until known; the API refuses sign-up anyway when it's turned off.
+  const [open, setOpen] = useState<boolean | null>(null);
+  useEffect(() => {
+    authAPI
+      .ssoConfig()
+      .then((response) => setOpen(Boolean(response.data.self_registration)))
+      .catch(() => setOpen(true));
+  }, []);
   const router = useRouter();
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -48,22 +57,22 @@ export default function RegisterPage() {
     if (success) {
       router.push('/');
     } else {
-      setError('Registration failed. Please try again.');
+      setError('');
     }
     setIsLoading(false);
   };
 
   return (
     <main className="flex min-h-screen items-center justify-center px-4 py-10 sm:px-6">
-      <div className="grid w-full max-w-5xl overflow-hidden rounded border border-slate-200/80 bg-white/70 shadow-[0_30px_80px_rgba(15,23,42,0.12)] backdrop-blur xl:grid-cols-[1.1fr_0.9fr]">
+      <div className="grid w-full max-w-5xl overflow-hidden rounded-md border border-[color:var(--line)] bg-[color:var(--surface)] shadow-[var(--elevation-16)] xl:grid-cols-[1.1fr_0.9fr]">
         <section className="relative hidden overflow-hidden bg-[#201f1e] px-10 py-12 text-white xl:flex xl:flex-col xl:justify-between">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,_rgba(14,165,233,0.24),_transparent_32%),radial-gradient(circle_at_bottom_right,_rgba(34,197,94,0.18),_transparent_28%)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,_rgba(0,120,212,0.35),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(0,120,212,0.15),_transparent_40%)]" />
           <div className="relative">
             <BrandMark compact className="text-white" />
-            <div className="inline-flex items-center rounded-full border border-white/15 bg-white/10 px-4 py-1 text-xs font-semibold uppercase tracking-[0.28em] text-cyan-100">
+            <div className="inline-flex items-center rounded-sm border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold text-white/90">
               Create workspace access
             </div>
-            <h1 className="mt-8 max-w-md text-5xl font-semibold leading-tight">
+            <h1 className="mt-8 max-w-md text-[32px] font-semibold leading-10">
               Build your planning hub in a few seconds.
             </h1>
             <p className="mt-5 max-w-md text-base leading-7 text-slate-300">
@@ -88,10 +97,10 @@ export default function RegisterPage() {
             <div className="flex items-center gap-4">
               <BrandMark showWordmark={false} />
               <div>
-                <p className="text-sm font-medium uppercase tracking-[0.24em] text-slate-500">
+                <p className="eyebrow">
                   New account
                 </p>
-                <h2 className="mt-1 text-3xl font-semibold text-slate-950">
+                <h2 className="mt-1 text-[24px] font-semibold leading-8 text-slate-950">
                   Create your account
                 </h2>
               </div>
@@ -101,11 +110,17 @@ export default function RegisterPage() {
               A few details and you&apos;ll be ready to create boards, manage issues, and invite your team.
             </p>
 
-            <div className="mt-8 rounded border border-slate-200 bg-white p-6 shadow-[0_18px_50px_rgba(15,23,42,0.08)] sm:p-8">
+            <div className="mt-8 rounded border border-slate-200 bg-white p-6 shadow-[var(--elevation-4)] sm:p-8">
+              {open === false ? (
+                <div className="space-y-3 text-sm leading-6 text-slate-600">
+                  <p className="text-base font-semibold text-slate-950">Sign-up is turned off</p>
+                  <p>Accounts in this organization are added by an administrator. Ask yours to add you, then sign in.</p>
+                </div>
+              ) : (
               <form className="space-y-5" onSubmit={handleSubmit}>
-                {error && (
+                {(error || authError) && (
                   <div className="rounded-sm border border-red-200 bg-red-50 px-4 py-3">
-                    <p className="text-sm font-medium text-red-700">{error}</p>
+                    <p className="text-sm font-medium text-red-700">{error || authError}</p>
                   </div>
                 )}
 
@@ -207,6 +222,7 @@ export default function RegisterPage() {
                   {isLoading ? 'Creating account...' : 'Create account'}
                 </button>
               </form>
+              )}
 
               <p className="mt-6 text-center text-sm text-slate-600">
                 Already have an account?{' '}

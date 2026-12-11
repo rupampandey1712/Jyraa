@@ -4,7 +4,7 @@ from typing import List
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.v1.dependencies import get_current_user
+from app.api.v1.dependencies import get_current_user, require_admin
 from app.database import get_db
 from app.models import BackgroundTask, EmailQueue, User
 from app.services.task_processor import process_pending_tasks
@@ -33,7 +33,7 @@ def list_tasks(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin),
 ):
     query = db.query(BackgroundTask)
     if status:
@@ -45,7 +45,7 @@ def list_tasks(
 
 
 @router.post("/process", response_model=dict)
-def process_tasks(current_user: User = Depends(get_current_user)):
+def process_tasks(current_user: User = Depends(require_admin)):
     process_pending_tasks()
     return {"message": "Processed pending background tasks"}
 
@@ -54,7 +54,7 @@ def process_tasks(current_user: User = Depends(get_current_user)):
 def list_email_queue(
     status: str | None = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin),
 ):
     query = db.query(EmailQueue)
     if status:

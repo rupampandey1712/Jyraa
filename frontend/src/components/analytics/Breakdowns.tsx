@@ -34,7 +34,7 @@ export function StatTile({
     <div className="metric-card rounded p-4">
       <p className="text-xs font-medium text-slate-500">{label}</p>
       <p className="mt-2 flex items-baseline gap-1.5">
-        <span className="text-2xl font-semibold tracking-tight text-slate-950">{value}</span>
+        <span className="text-2xl font-semibold text-slate-950">{value}</span>
         {suffix ? <span className="text-xs text-slate-500">{suffix}</span> : null}
       </p>
       {hasChange && !isFlat ? (
@@ -58,7 +58,7 @@ export function OverviewTiles({ data }: { data: ProjectOverview }) {
       <StatTile
         label="Open work"
         value={String(data.totals.open + data.totals.in_progress)}
-        suffix="issues"
+        suffix="work items"
         hint={`${data.totals.in_progress} in progress`}
       />
       <StatTile
@@ -77,7 +77,7 @@ export function OverviewTiles({ data }: { data: ProjectOverview }) {
         label="Median cycle time"
         value={data.median_cycle_time_days === null ? '—' : formatNumber(data.median_cycle_time_days)}
         suffix="days"
-        hint={`${data.totals.completion_rate}% of all issues done`}
+        hint={`${data.totals.completion_rate}% of all work items closed`}
       />
     </div>
   );
@@ -90,7 +90,7 @@ export function WorkloadChart({ data }: { data: Workload }) {
   return (
     <ChartCard
       title="Workload by assignee"
-      subtitle="Open issues per person, excluding completed work."
+      subtitle="Open work items per person, excluding closed work."
       isEmpty={rows.length === 0}
       emptyMessage="No open work assigned."
     >
@@ -137,10 +137,10 @@ export function StatusBreakdown({ data }: { data: Workload }) {
 
   return (
     <ChartCard
-      title="Status breakdown"
-      subtitle="Every issue in the project by workflow stage."
+      title="State breakdown"
+      subtitle="Every work item in the project by state."
       figure={String(total)}
-      figureLabel="issues"
+      figureLabel="work items"
       isEmpty={total === 0}
     >
       <div className="space-y-3">
@@ -171,16 +171,16 @@ export function EpicProgressList({ data }: { data: EpicProgress }) {
   return (
     <ChartCard
       title="Epic progress"
-      subtitle="Completion of each epic, based on its linked child issues."
+      subtitle="Completion of each epic, based on its child work items."
       isEmpty={data.epics.length === 0}
-      emptyMessage="No epics with linked issues in this project."
+      emptyMessage="No epics with child work items in this project."
     >
       <div className="space-y-4">
         {data.epics.map((epic) => (
           <div key={epic.issue_id}>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <Link href={`/issues/${epic.issue_id}`} className="min-w-0 text-xs font-semibold text-slate-800 hover:text-sky-700">
-                <span className="tabular-nums text-slate-500">{epic.issue_key}</span> · {epic.summary}
+                <span className="tabular-nums text-slate-500">{epic.issue_id}</span> · {epic.summary}
               </Link>
               <span className="tabular-nums text-xs text-slate-500">
                 {epic.done}/{epic.total} done · {epic.percent_complete}%
@@ -206,9 +206,9 @@ export function EpicProgressList({ data }: { data: EpicProgress }) {
       </div>
       <Legend
         items={[
-          { label: 'Done', color: stageColor(3, 4) },
-          { label: 'In progress', color: stageColor(2, 4) },
-          { label: 'To do', color: stageColor(0, 4) },
+          { label: 'Closed', color: stageColor(3, 4) },
+          { label: 'Active', color: stageColor(2, 4) },
+          { label: 'New', color: stageColor(0, 4) },
         ]}
       />
     </ChartCard>
@@ -226,7 +226,7 @@ export function AgingWipTable({ data }: { data: AgingWip }) {
   return (
     <ChartCard
       title="Aging work in progress"
-      subtitle="How long each in-flight issue has been moving."
+      subtitle="How long each active work item has been in progress."
       figure={data.median_age_days === null ? '—' : `${formatNumber(data.median_age_days)}d`}
       figureLabel="median age"
       isEmpty={rows.length === 0}
@@ -241,8 +241,8 @@ export function AgingWipTable({ data }: { data: AgingWip }) {
         <table className="w-full text-left text-xs">
           <thead>
             <tr className="border-b border-slate-200 text-slate-500">
-              <th className="pb-2 pr-3 font-medium">Issue</th>
-              <th className="pb-2 pr-3 font-medium">Status</th>
+              <th className="pb-2 pr-3 font-medium">Work item</th>
+              <th className="pb-2 pr-3 font-medium">State</th>
               <th className="pb-2 pr-3 font-medium">Assignee</th>
               <th className="pb-2 text-right font-medium">Age</th>
             </tr>
@@ -254,7 +254,7 @@ export function AgingWipTable({ data }: { data: AgingWip }) {
                 <tr key={item.issue_id} className="border-b border-slate-100 last:border-0">
                   <td className="py-2 pr-3">
                     <Link href={`/issues/${item.issue_id}`} className="font-medium text-slate-800 hover:text-sky-700">
-                      <span className="tabular-nums text-slate-500">{item.issue_key}</span> · {item.summary}
+                      <span className="tabular-nums text-slate-500">{item.issue_id}</span> · {item.summary}
                     </Link>
                   </td>
                   <td className="py-2 pr-3 text-slate-600">{item.status}</td>

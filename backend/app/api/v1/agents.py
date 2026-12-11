@@ -122,13 +122,16 @@ async def run_automation(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return await run_agentic_workflow(
-        db,
-        current_user,
-        issue_id=payload.issue_id,
-        board_id=payload.board_id,
-        intent=payload.intent,
-    )
+    try:
+        return await run_agentic_workflow(
+            db,
+            current_user,
+            issue_id=payload.issue_id,
+            board_id=payload.board_id,
+            intent=payload.intent,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 @router.post("/automation/run/stream")
@@ -214,11 +217,17 @@ async def review_repository(
     payload: RepositoryReviewRequest,
     current_user: User = Depends(get_current_user),
 ):
-    result = await review_repository_from_github(
-        payload.repository_url,
-        branch=payload.branch,
-        github_token=payload.github_token,
-        max_files=payload.max_files,
+    # The review downloads and scans many files; run it on a worker thread so one
+    # review does not freeze the server for every other user.
+    result = await asyncio.to_thread(
+        lambda: asyncio.run(
+            review_repository_from_github(
+                payload.repository_url,
+                branch=payload.branch,
+                github_token=payload.github_token,
+                max_files=payload.max_files,
+            )
+        )
     )
     result["requested_by"] = current_user.username
     return result
@@ -291,7 +300,8 @@ async def plan_from_document(
     """
     data = await file.read()
     try:
-        text = document_service.extract_text(file.filename or "", data)
+        # PDF and Word parsing is CPU-bound; keep it off the event loop.
+        text = await asyncio.to_thread(document_service.extract_text, file.filename or "", data)
         plan = await document_service.plan_from_document(text, extra_context=instructions)
     except document_service.DocumentError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -319,9 +329,13 @@ def apply_document_plan(
 
     assignee_id = None
     if payload.assignee_username:
+        from app.api.v1.access_control import project_member_ids
+
         assignee = db.query(User).filter(User.username == payload.assignee_username).first()
         if assignee is None:
             raise HTTPException(status_code=404, detail="Assignee not found")
+        if assignee.user_id not in project_member_ids(db, project.project_id):
+            raise HTTPException(status_code=400, detail=f"{assignee.username} is not a member of {project.project_key}")
         assignee_id = assignee.user_id
 
     default_status = db.query(IssueStatus).order_by(IssueStatus.sort_order).first()

@@ -1565,12 +1565,27 @@ def _github_headers(token: str | None = None) -> Dict[str, str]:
     return headers
 
 
+_GITHUB_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+
+
 def _parse_github_repo(repository_url: str) -> tuple[str, str] | tuple[None, None]:
-    parsed = urlparse(repository_url)
-    path_parts = [part for part in parsed.path.split("/") if part]
-    if "github.com" not in parsed.netloc or len(path_parts) < 2:
+    """owner and repo from a github.com URL, or (None, None).
+
+    Both go into an api.github.com path sent with the server's token, so they
+    must be plain names: "..", encoded slashes or query text would point the
+    request (and the token) at a different GitHub endpoint.
+    """
+    parsed = urlparse(repository_url.strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"https", "http"} or host not in {"github.com", "www.github.com"}:
         return None, None
-    return path_parts[0], path_parts[1].removesuffix(".git")
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if len(path_parts) < 2:
+        return None, None
+    owner, repo = path_parts[0], path_parts[1].removesuffix(".git")
+    if not all(_GITHUB_NAME.match(name) and name not in {".", ".."} for name in (owner, repo)):
+        return None, None
+    return owner, repo
 
 
 def _fetch_repository_files(repository_url: str, branch: str | None = None, token: str | None = None, max_files: int = 120) -> Dict[str, Any]:
@@ -1928,11 +1943,9 @@ def _fetch_pr_files(repository_url: str, pull_number: int, token: str | None = N
     if httpx is None:
         return []
     github_token = token or os.getenv("GITHUB_TOKEN")
-    parsed = urlparse(repository_url)
-    path_parts = [part for part in parsed.path.split("/") if part]
-    if "github.com" not in parsed.netloc or len(path_parts) < 2:
+    owner, repo = _parse_github_repo(repository_url)
+    if not owner or not repo or not isinstance(pull_number, int):
         return []
-    owner, repo = path_parts[0], path_parts[1].removesuffix(".git")
 
     headers = {"Accept": "application/vnd.github+json"}
     if github_token:

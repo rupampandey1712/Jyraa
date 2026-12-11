@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.access_control import require_project_access
 from app.api.v1.dependencies import get_current_user, get_db
-from app.models import Board, Sprint, User
+from app.models import Board, Iteration, Sprint, User
 from app.services import analytics_service
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -135,6 +135,37 @@ def board_velocity(
     """Committed against completed work for recent sprints on a board."""
     require_project_access(db, current_user, _board_project_id(db, board_id))
     return analytics_service.board_velocity(db, board_id, limit=limit, unit=unit)
+
+
+@router.get("/projects/{project_id}/velocity")
+def project_velocity(
+    project_id: int,
+    limit: int = Query(8, ge=1, le=30),
+    unit: Unit = Query("count"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """Committed against completed work for the project's recent sprints (iterations)."""
+    require_project_access(db, current_user, project_id)
+    return analytics_service.project_velocity(db, project_id, limit=limit, unit=unit)
+
+
+@router.get("/iterations/{iteration_id}/burndown")
+def iteration_burndown(
+    iteration_id: int,
+    unit: Unit = Query("count"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """Remaining work per day across an iteration, against the ideal path."""
+    iteration = db.query(Iteration).filter(Iteration.iteration_id == iteration_id).first()
+    if iteration is None:
+        raise HTTPException(status_code=404, detail="Sprint not found")
+    require_project_access(db, current_user, iteration.project_id)
+    try:
+        return analytics_service.iteration_burndown(db, iteration_id, unit=unit)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/sprints/{sprint_id}/burndown")

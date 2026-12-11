@@ -3,6 +3,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app import crud, schemas
 from app.api.v1.access_control import require_project_access
 from app.api.v1.dependencies import get_current_user
@@ -19,6 +20,8 @@ def create_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if not (settings.anyone_can_create_projects or current_user.is_admin):
+        raise HTTPException(status_code=403, detail="Only organization administrators can create projects.")
     db_project = crud.project.get_by_key(db, project_key=project.project_key)
     if db_project:
         raise HTTPException(status_code=400, detail="Project key already exists")
@@ -48,6 +51,10 @@ def create_project(
         "dashboard.manage",
     ):
         add_role_permission(db, role.role_id, permission_key)
+    from app.services.work_tracking import ensure_classification
+
+    ensure_classification(db, db_project)
+    db.refresh(db_project)
     return db_project
 
 
@@ -131,6 +138,9 @@ def update_project(
     db_project = crud.project.get(db, project_id)
     if db_project is None:
         raise HTTPException(status_code=404, detail="Project not found")
+    from app.api.v1.access_control import require_project_permission
+
+    require_project_permission(db, current_user, project_id, "project.admin")
     return crud.project.update(db, db_obj=db_project, obj_in=project_update)
 
 

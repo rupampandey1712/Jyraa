@@ -1,4 +1,6 @@
-from pydantic import BaseModel, EmailStr, Field
+import re
+
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from datetime import datetime, date
 from typing import Any, Literal, Optional, List
 from enum import Enum
@@ -7,6 +9,7 @@ from enum import Enum
 # Enums
 class IssueTypeEnum(str, Enum):
     epic = "Epic"
+    feature = "Feature"
     story = "Story"
     task = "Task"
     bug = "Bug"
@@ -42,10 +45,33 @@ class UserBase(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: str
+    username: str = Field(..., min_length=2, max_length=100)
     email: EmailStr
-    password: str = Field(..., min_length=8)
-    display_name: str
+    password: str = Field(..., min_length=8, max_length=128)
+    display_name: str = Field(..., min_length=1, max_length=200)
+
+    @field_validator("username")
+    @classmethod
+    def _username(cls, value: str) -> str:
+        value = value.strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
+            raise ValueError("Use letters, numbers, dots, dashes or underscores only")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def _password(cls, value: str) -> str:
+        if not re.search(r"[A-Za-z]", value) or not re.search(r"\d", value):
+            raise ValueError("Password must contain at least one letter and one number")
+        return value
+
+    @field_validator("display_name")
+    @classmethod
+    def _display_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Display name is required")
+        return value
 
 
 class UserUpdate(BaseModel):
@@ -59,9 +85,33 @@ class UserResponse(UserBase):
     is_active: bool
     created_at: datetime
     avatar_url: Optional[str] = None
+    mfa_enabled: bool = False
+    # None for a password account, "oidc" for an account created by SSO.
+    auth_provider: Optional[str] = None
+    # Organization administrator. The UI uses it to decide what to offer; the API enforces it.
+    is_admin: bool = False
+    can_create_projects: bool = False
 
     class Config:
         from_attributes = True
+
+
+class LoginResult(BaseModel):
+    """Either a session (access_token) or a second-factor challenge (mfa_token)."""
+
+    access_token: Optional[str] = None
+    token_type: Optional[str] = None
+    mfa_required: bool = False
+    mfa_token: Optional[str] = None
+
+
+class MfaVerify(BaseModel):
+    mfa_token: str
+    code: str
+
+
+class MfaCode(BaseModel):
+    code: str
 
 
 class UserLogin(BaseModel):
@@ -86,7 +136,21 @@ class ProjectBase(BaseModel):
 
 
 class ProjectCreate(ProjectBase):
-    pass
+    @field_validator("project_key")
+    @classmethod
+    def _key(cls, value: str) -> str:
+        value = value.strip().upper()
+        if not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", value):
+            raise ValueError("Project key must be 2-10 letters or digits and start with a letter")
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        value = value.strip()
+        if not value or len(value) > 200:
+            raise ValueError("Project name must be 1-200 characters")
+        return value
 
 
 class ProjectUpdate(BaseModel):

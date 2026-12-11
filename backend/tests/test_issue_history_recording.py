@@ -75,8 +75,8 @@ def build_client():
         IssuePriority(priority_id=2, name="Low", sort_order=2),
         Resolution(resolution_id=1, name="Done"),
     ])
-    # Admin rights come from being user 1 (see permission_service.has_admin_permissions).
-    owner = User(user_id=1, username="ada", email="ada@example.com", password_hash="x", display_name="Ada")
+    # Admin rights come from users.is_admin (see permission_service.has_admin_permissions).
+    owner = User(user_id=1, username="ada", email="ada@example.com", password_hash="x", display_name="Ada", is_admin=True)
     session.add(owner)
     session.add(Project(project_id=1, project_key="ZY", name="Zyraa", lead_user_id=1))
     session.commit()
