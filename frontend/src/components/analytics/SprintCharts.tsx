@@ -15,7 +15,7 @@ import { ChartCard, Legend, TooltipShell } from './ChartCard';
 import { axisProps, formatDay, formatNumber, gridProps, ink, series } from '@/lib/analytics-theme';
 import { Burndown, Velocity } from '@/types/analytics';
 
-const unitLabel = (unit: 'count' | 'hours') => (unit === 'hours' ? 'hours' : 'issues');
+const unitLabel = (unit: 'count' | 'hours') => (unit === 'hours' ? 'hours' : 'work items');
 
 /**
  * Remaining work against the ideal path. Days after today are left empty rather
@@ -35,7 +35,7 @@ export function BurndownChart({ data }: { data: Burndown }) {
       }
       coverage={data.coverage}
       isEmpty={!hasProgress}
-      emptyMessage="This sprint has no issues to burn down."
+      emptyMessage="This sprint has no work items to burn down."
     >
       <div className="h-64">
         <ResponsiveContainer width="100%" height="100%">
@@ -75,8 +75,8 @@ export function BurndownChart({ data }: { data: Burndown }) {
               dataKey="remaining"
               stroke={series[0]}
               strokeWidth={2}
-              dot={{ r: 3, fill: series[0], stroke: '#ffffff', strokeWidth: 2 }}
-              activeDot={{ r: 5, stroke: '#ffffff', strokeWidth: 2 }}
+              dot={{ r: 3, fill: series[0], stroke: 'var(--surface)', strokeWidth: 2 }}
+              activeDot={{ r: 5, stroke: 'var(--surface)', strokeWidth: 2 }}
               connectNulls={false}
               isAnimationActive={false}
             />
@@ -134,7 +134,7 @@ export function VelocityChart({ data }: { data: Velocity }) {
                     rows={[
                       { label: 'Committed', value: formatNumber(point.committed), color: series[0] },
                       { label: 'Completed', value: formatNumber(point.completed), color: series[1] },
-                      { label: 'Issues in sprint', value: String(point.issue_count) },
+                      { label: 'Work items in sprint', value: String(point.issue_count) },
                     ]}
                   />
                 );

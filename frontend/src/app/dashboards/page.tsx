@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { boardAPI, dashboardAPI, projectAPI } from '@/lib/api';
+import { useOptionalProject } from '@/components/work/ProjectContext';
 import { Board, Dashboard, Project } from '@/types';
 import { useAuth } from '@/lib/auth-context';
 import { GADGET_DEFINITIONS, GadgetRenderer, gadgetDefinition, parseGadgetConfig } from '@/components/analytics/gadgets';
@@ -21,6 +22,7 @@ export default function DashboardsPage() {
 
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [selected, setSelected] = useState<Dashboard | null>(null);
+  const scopedProjectId = useOptionalProject()?.project?.project_id ?? null;
   const [projects, setProjects] = useState<Project[]>([]);
   const [boards, setBoards] = useState<Board[]>([]);
   const [projectId, setProjectId] = useState<number | null>(null);
@@ -54,13 +56,13 @@ export default function DashboardsPage() {
         const [projectResponse] = await Promise.all([projectAPI.getAll({ limit: 100 })]);
         const items = projectResponse.data as Project[];
         setProjects(items);
-        setProjectId(items[0]?.project_id ?? null);
+        setProjectId(scopedProjectId ?? items[0]?.project_id ?? null);
         await loadDashboards();
       } catch {
         setError('Could not load dashboards.');
       }
     })();
-  }, [token, router, loadDashboards]);
+  }, [token, router, loadDashboards, scopedProjectId]);
 
   // Board-scoped gadgets need a board from the project the user picked.
   useEffect(() => {
@@ -156,10 +158,8 @@ export default function DashboardsPage() {
 
   return (
     <div className="space-y-6">
-      <section className="hero-panel rounded p-6">
-        <p className="eyebrow text-violet-600">Dashboards and gadgets</p>
-        <h2 className="app-title mt-2 text-3xl font-semibold text-slate-950">Operational dashboards</h2>
-        <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
+      <section>
+        <p className="max-w-3xl text-[13px] leading-5 text-slate-600">
           Compose a dashboard from live delivery gadgets. Each gadget stores the project or board it points at, so
           the view reloads with real data every time it opens.
         </p>
@@ -194,7 +194,7 @@ export default function DashboardsPage() {
           </button>
 
           <div className="mt-8">
-            <p className="eyebrow text-sky-600">Gadget scope</p>
+            <p className="eyebrow">Gadget scope</p>
             <label className="mt-3 block text-xs font-medium text-slate-600">
               Project
               <select
@@ -228,7 +228,7 @@ export default function DashboardsPage() {
           </div>
 
           <div className="mt-8 space-y-3">
-            <p className="eyebrow text-sky-600">Your dashboards</p>
+            <p className="eyebrow">Your dashboards</p>
             {dashboards.map((dashboard) => (
               <button
                 key={dashboard.dashboard_id}
@@ -256,8 +256,8 @@ export default function DashboardsPage() {
               <div className="glass-panel rounded p-6">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0">
-                    <p className="eyebrow text-emerald-600">Selected dashboard</p>
-                    <h3 className="mt-2 text-2xl font-semibold text-slate-950">{selected.name}</h3>
+                    <p className="eyebrow">Selected dashboard</p>
+                    <h3 className="mt-2 text-[20px] font-semibold text-slate-950">{selected.name}</h3>
                     <p className="mt-2 text-sm text-slate-600">{selected.description}</p>
                   </div>
                 </div>

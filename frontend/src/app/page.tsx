@@ -1,351 +1,213 @@
 'use client';
 
-import Link from 'next/link';
+import { CardsSkeleton, GridSkeleton } from '@/components/work/Skeletons';
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  ArrowTrendingUpIcon,
-  FolderIcon,
-  PlusCircleIcon,
-  RectangleGroupIcon,
-} from '@heroicons/react/24/outline';
+import { PlusIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '@/lib/auth-context';
-import { boardAPI, projectAPI } from '@/lib/api';
-import { Board, Project } from '@/types';
+import { OrgProject, WorkItem, avatarColor, errorMessage, relativeTime, workAPI } from '@/lib/work';
+import { HubHeader, Pivot } from '@/components/work/HubHeader';
+import { NewProjectDialog } from '@/components/work/NewProjectDialog';
+import { EmptyState, MessageBar, StateLabel, TypeIcon } from '@/components/work/ui';
 
-type ProjectStats = {
-  total_issues: number;
-  completed_issues: number;
-  open_issues: number;
-  total_estimate: number;
-  total_time_spent: number;
-};
+type Tab = 'projects' | 'mywork';
 
-type ProjectSnapshot = Project & {
-  boards: Board[];
-  stats: ProjectStats;
-};
+/** Strip markdown punctuation for a one-line card preview. */
+function plainText(markdown: string | null): string {
+  return (markdown ?? '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    // Line-level markers (headings, quotes, list bullets, checkboxes) start a line.
+    .replace(/^\s*(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)/gm, '')
+    // Inline emphasis and code marks; hyphens inside words are left alone.
+    .replace(/[*_`~]+/g, '')
+    .replace(/\|/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
-type RecentBoard = Board & {
-  projectName: string;
-  projectKey: string;
-};
+function ProjectCard({ project }: { project: OrgProject }) {
+  return (
+    <Link href={`/projects/${project.project_key}`} className="card interactive-card flex flex-col p-4">
+      <div className="flex items-center gap-3">
+        <span className="project-tile h-10 w-10 text-[18px]" style={{ background: avatarColor(project.project_key) }}>
+          {project.name.charAt(0).toUpperCase()}
+        </span>
+        <div className="min-w-0">
+          <div className="truncate text-[15px] font-semibold">{project.name}</div>
+          <div className="text-[12px] text-[color:var(--text-secondary)]">
+            {project.project_key}
+            {project.is_archived ? ' · Archived' : ''}
+          </div>
+        </div>
+      </div>
+      <p className="mt-3 line-clamp-2 min-h-[36px] text-[13px] text-[color:var(--text-secondary)]">{plainText(project.description) || 'No description'}</p>
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-[color:var(--line)] pt-2 text-[12px] text-[color:var(--text-secondary)]">
+        <span>
+          <span className="font-semibold text-[color:var(--text-primary)]">{project.open_count}</span> open of {project.work_item_count}
+        </span>
+        <span>{project.member_count} member{project.member_count === 1 ? '' : 's'}</span>
+        <span className="ml-auto">Updated {relativeTime(project.last_changed)}</span>
+      </div>
+    </Link>
+  );
+}
 
-export default function HomePage() {
-  const { user, token } = useAuth();
+export default function OrganizationHome() {
+  const { token, user } = useAuth();
+  const canCreate = Boolean(user?.can_create_projects);
   const router = useRouter();
-  const [projects, setProjects] = useState<ProjectSnapshot[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [tab, setTab] = useState<Tab>('projects');
+  const [projects, setProjects] = useState<OrgProject[] | null>(null);
+  const [filter, setFilter] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [myWork, setMyWork] = useState<WorkItem[] | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   useEffect(() => {
     if (!token) {
       router.push('/login');
       return;
     }
-
-    void fetchWorkspace();
+    const q = new URLSearchParams(window.location.search).get('q');
+    if (q) setFilter(q);
+    workAPI
+      .projects()
+      .then(setProjects)
+      .catch((caught) => setError(errorMessage(caught, 'Could not load projects')));
   }, [token, router]);
 
-  const fetchWorkspace = async () => {
-    setIsLoading(true);
-    try {
-      const response = await projectAPI.getAll();
-      const projectList = response.data as Project[];
-
-      const hydrated = await Promise.all(
-        projectList.map(async (project) => {
-          const [boardsResult, statsResult] = await Promise.allSettled([
-            boardAPI.getByProject(project.project_id),
-            projectAPI.getStats(project.project_id),
-          ]);
-
-          const boards =
-            boardsResult.status === 'fulfilled' ? (boardsResult.value.data as Board[]) : [];
-          const stats =
-            statsResult.status === 'fulfilled'
-              ? (statsResult.value.data as ProjectStats)
-              : {
-                  total_issues: 0,
-                  completed_issues: 0,
-                  open_issues: 0,
-                  total_estimate: 0,
-                  total_time_spent: 0,
-                };
-
-          return {
-            ...project,
-            boards,
-            stats,
-          };
-        })
-      );
-
-      setProjects(hydrated);
-    } catch (error) {
-      console.error('Failed to load dashboard data:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const totals = useMemo(() => {
-    return projects.reduce(
-      (acc, project) => {
-        acc.projects += 1;
-        acc.boards += project.boards.length;
-        acc.issues += project.stats.total_issues || 0;
-        acc.completed += project.stats.completed_issues || 0;
-        return acc;
-      },
-      { projects: 0, boards: 0, issues: 0, completed: 0 }
-    );
-  }, [projects]);
-
-  const recentBoards = useMemo<RecentBoard[]>(() => {
-    return projects
-      .flatMap((project) =>
-        project.boards.map((board) => ({
-          ...board,
-          projectName: project.name,
-          projectKey: project.project_key,
-        }))
+  useEffect(() => {
+    if (tab !== 'mywork' || !projects || myWork) return;
+    Promise.all(projects.filter((project) => !project.is_archived).map((project) => workAPI.items(project.project_key, { assigned_to: '@me' }).catch(() => [] as WorkItem[])))
+      .then((lists) =>
+        setMyWork(
+          lists
+            .flat()
+            .filter((item) => item.state !== 'Closed' && item.state !== 'Removed')
+            .sort((a, b) => b.changed_at.localeCompare(a.changed_at)),
+        ),
       )
-      .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
-      .slice(0, 6);
-  }, [projects]);
+      .catch((caught) => setError(errorMessage(caught, 'Could not load your work')));
+  }, [tab, projects, myWork]);
 
-  const topProjects = useMemo(() => {
-    return [...projects]
-      .sort((a, b) => (b.stats.open_issues || 0) - (a.stats.open_issues || 0))
-      .slice(0, 4);
-  }, [projects]);
+  const visible = useMemo(() => {
+    const term = filter.trim().toLowerCase();
+    return (projects ?? [])
+      .filter((project) => showArchived || !project.is_archived)
+      .filter((project) => !term || `${project.name} ${project.project_key} ${project.description ?? ''}`.toLowerCase().includes(term));
+  }, [projects, filter, showArchived]);
 
-  const statCards = [
-    {
-      label: 'Active projects',
-      value: totals.projects,
-    },
-    {
-      label: 'Boards in motion',
-      value: totals.boards,
-    },
-    {
-      label: 'Tracked issues',
-      value: totals.issues,
-    },
-    {
-      label: 'Completed items',
-      value: totals.completed,
-    },
-  ];
-
-  if (!token) {
-    return null;
-  }
+  const archivedCount = (projects ?? []).filter((project) => project.is_archived).length;
 
   return (
-    <div className="space-y-8">
-      <section className="grid gap-6 xl:grid-cols-[1.3fr_0.7fr]">
-        <div className="glass-panel overflow-hidden rounded px-7 py-8">
-          <p className="eyebrow">
-            Welcome back
-          </p>
-          <h2 className="app-title mt-4 max-w-2xl text-3xl font-semibold leading-tight sm:text-4xl">
-            {user?.display_name || user?.username || 'Your team'} can run delivery from one smoother workspace.
-          </h2>
-          <p className="mt-4 max-w-2xl text-sm leading-7 text-slate-600">
-            Dashboards should feel like an operational cockpit, not just a landing page. Use this view to jump into boards,
-            scan delivery pressure, and move between modules without losing your place.
-          </p>
-
-          <div className="mt-7 flex flex-wrap gap-3">
-            <button
-              onClick={() => router.push('/projects/new')}
-              className="button-primary inline-flex items-center gap-2 rounded-sm px-4 py-3 text-sm font-semibold"
-            >
-              <PlusCircleIcon className="h-5 w-5" />
-              Create project
+    <>
+      <HubHeader
+        title={user ? `Welcome, ${user.display_name.split(' ')[0]}` : 'ZYRAA'}
+        actions={
+          canCreate ? (
+            <button type="button" className="button-primary inline-flex h-8 items-center gap-1 px-3 text-[13px]" onClick={() => setCreating(true)}>
+              <PlusIcon className="h-4 w-4" /> New project
             </button>
-            <button
-              onClick={() => router.push('/boards')}
-              className="button-secondary inline-flex items-center gap-2 rounded-sm px-4 py-3 text-sm font-semibold"
-            >
-              <RectangleGroupIcon className="h-5 w-5" />
-              Open boards
-            </button>
+          ) : null
+        }
+        pivots={
+          <>
+            <Pivot selected={tab === 'projects'} onClick={() => setTab('projects')}>
+              Projects
+            </Pivot>
+            <Pivot selected={tab === 'mywork'} onClick={() => setTab('mywork')}>
+              My work items
+            </Pivot>
+          </>
+        }
+      />
+      <div className="px-4 py-5 sm:px-6">
+        {error ? (
+          <div className="mb-4">
+            <MessageBar onDismiss={() => setError(null)}>{error}</MessageBar>
           </div>
-        </div>
+        ) : null}
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
-          {statCards.map((card) => (
-            <div
-              key={card.label}
-              className="metric-card rounded p-5"
-            >
-              <p className="text-sm font-medium text-slate-600">{card.label}</p>
-              <p className="mt-4 text-3xl font-semibold text-slate-950">{card.value}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
-        <div className="glass-panel rounded p-6">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="eyebrow text-sky-600">Project pulse</p>
-              <h3 className="mt-2 text-xl font-semibold text-slate-950">Where delivery pressure is highest</h3>
-            </div>
-            <Link href="/projects" className="text-sm font-semibold text-sky-700 hover:text-sky-600">
-              View all projects
-            </Link>
-          </div>
-
-          <div className="mt-6 grid gap-4">
-            {isLoading ? (
-              <div className="rounded border border-slate-200 bg-slate-50 px-5 py-10 text-center text-sm text-slate-500">
-                Building your dashboard...
-              </div>
-            ) : topProjects.length === 0 ? (
-              <div className="rounded border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center">
-                <FolderIcon className="mx-auto h-10 w-10 text-slate-400" />
-                <h4 className="mt-4 text-lg font-semibold text-slate-900">No projects yet</h4>
-                <p className="mt-2 text-sm text-slate-600">Create your first project to bring boards, issues, and dashboards to life.</p>
-                <button
-                  onClick={() => router.push('/projects/new')}
-                  className="button-primary mt-5 inline-flex items-center gap-2 rounded-sm px-4 py-2.5 text-sm font-semibold"
-                >
-                  <PlusCircleIcon className="h-5 w-5" />
-                  Create project
+        {tab === 'projects' ? (
+          !projects ? (
+            <CardsSkeleton label="Loading projects" />
+          ) : projects.length === 0 && !canCreate ? (
+            <EmptyState title="No projects yet">
+              Projects appear here once a project administrator adds you as a member.
+            </EmptyState>
+          ) : projects.length === 0 ? (
+            <EmptyState
+              title="Create your first project"
+              action={
+                <button type="button" className="button-primary h-8 px-4 text-[13px]" onClick={() => setCreating(true)}>
+                  New project
                 </button>
+              }
+            >
+              A project holds your backlog, boards, sprints, queries and wiki. Projects other people created appear here once they add you as a member.
+            </EmptyState>
+          ) : (
+            <>
+              <div className="mb-4 flex flex-wrap items-center gap-3">
+                <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter projects" className="h-8 w-64 px-2 text-[13px]" aria-label="Filter projects" />
+                {archivedCount ? (
+                  <label className="inline-flex items-center gap-1.5 text-[13px]">
+                    <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />
+                    Show archived ({archivedCount})
+                  </label>
+                ) : null}
               </div>
-            ) : (
-              topProjects.map((project) => {
-                const completion =
-                  project.stats.total_issues > 0
-                    ? Math.round((project.stats.completed_issues / project.stats.total_issues) * 100)
-                    : 0;
-
-                return (
-                  <button
-                    key={project.project_id}
-                    onClick={() => router.push(`/projects/${project.project_id}`)}
-                    className="interactive-card soft-panel rounded p-5 text-left"
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-full bg-sky-100 px-2.5 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">
-                            {project.project_key}
-                          </span>
-                          <span className="text-xs text-slate-500">{project.boards.length} boards</span>
-                        </div>
-                        <h4 className="mt-3 text-lg font-semibold text-slate-950">{project.name}</h4>
-                        <p className="mt-2 text-sm leading-6 text-slate-600">
-                          {project.description || 'A focused delivery space ready for planning, execution, and issue flow.'}
-                        </p>
-                      </div>
-                      <ArrowTrendingUpIcon className="h-5 w-5 text-slate-400" />
-                    </div>
-
-                    <div className="mt-5 grid gap-3 sm:grid-cols-3">
-                      <div className="rounded-sm bg-white px-4 py-3">
-                        <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Open</p>
-                        <p className="mt-2 text-xl font-semibold text-slate-950">{project.stats.open_issues || 0}</p>
-                      </div>
-                      <div className="rounded-sm bg-white px-4 py-3">
-                        <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Completed</p>
-                        <p className="mt-2 text-xl font-semibold text-slate-950">{project.stats.completed_issues || 0}</p>
-                      </div>
-                      <div className="rounded-sm bg-white px-4 py-3">
-                        <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Progress</p>
-                        <p className="mt-2 text-xl font-semibold text-slate-950">{completion}%</p>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        <div className="space-y-6">
-          <div className="glass-panel rounded p-6">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.3em] text-emerald-600">Board access</p>
-                <h3 className="mt-2 text-xl font-semibold text-slate-950">Jump back into execution</h3>
-              </div>
-              <Link href="/boards" className="text-sm font-semibold text-emerald-700 hover:text-emerald-600">
-                All boards
-              </Link>
-            </div>
-
-            <div className="mt-6 space-y-3">
-              {isLoading ? (
-                <div className="soft-panel rounded px-5 py-8 text-center text-sm text-slate-500">
-                  Loading boards...
-                </div>
-              ) : recentBoards.length === 0 ? (
-                <div className="rounded border border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center text-sm text-slate-600">
-                  No boards yet. Create a project and add your first board to make the dashboard feel alive.
-                </div>
+              {visible.length === 0 ? (
+                <p className="text-[13px] text-[color:var(--text-secondary)]">No projects match “{filter}”.</p>
               ) : (
-                recentBoards.map((board) => (
-                  <button
-                    key={board.board_id}
-                    onClick={() => router.push(`/boards/${board.board_id}`)}
-                    className="interactive-card soft-panel flex w-full items-center justify-between rounded-sm px-4 py-4 text-left"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-slate-950">{board.name}</p>
-                      <p className="mt-1 text-sm text-slate-500">
-                        {board.projectKey} | {board.projectName}
-                      </p>
-                    </div>
-                    <span className="ado-pill">
-                      {board.board_type}
-                    </span>
-                  </button>
-                ))
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                  {visible.map((project) => (
+                    <ProjectCard key={project.project_id} project={project} />
+                  ))}
+                </div>
               )}
-            </div>
-          </div>
-
-          <div className="glass-panel rounded p-6">
-            <p className="eyebrow text-violet-600">Module launcher</p>
-            <h3 className="mt-2 text-xl font-semibold text-slate-950">Move through ZYRAA without friction</h3>
-            <div className="mt-6 grid gap-3">
-              {[
-                {
-                  href: '/projects',
-                  title: 'Projects',
-                  copy: 'Open scopes, owners, and team-specific workspaces.',
-                },
-                {
-                  href: '/boards',
-                  title: 'Boards',
-                  copy: 'Switch into active delivery boards and workflow lanes.',
-                },
-                {
-                  href: '/projects/new',
-                  title: 'Create project',
-                  copy: 'Spin up a fresh project structure without leaving the dashboard.',
-                },
-              ].map((module) => (
-                <Link
-                  key={module.href}
-                  href={module.href}
-                  className="interactive-card soft-panel rounded-sm px-4 py-4"
-                >
-                  <p className="text-sm font-semibold text-slate-950">{module.title}</p>
-                  <p className="mt-1 text-sm leading-6 text-slate-600">{module.copy}</p>
-                </Link>
+            </>
+          )
+        ) : !myWork ? (
+          <GridSkeleton label="Gathering your work across projects" rows={5} columns={3} />
+        ) : myWork.length === 0 ? (
+          <EmptyState title="Nothing assigned to you">Open work assigned to you in any project shows up here.</EmptyState>
+        ) : (
+          <table className="ado-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th className="w-full">Title</th>
+                <th>Project</th>
+                <th>State</th>
+                <th>Changed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {myWork.map((item) => (
+                <tr key={item.id} className="cursor-pointer" onClick={() => router.push(`/projects/${item.project_key}/workitems/${item.id}`)}>
+                  <td className="text-[color:var(--text-secondary)]">{item.id}</td>
+                  <td className="max-w-0">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <TypeIcon type={item.type} />
+                      <span className="truncate">{item.title}</span>
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap">{item.project_key}</td>
+                  <td>
+                    <StateLabel state={item.state} />
+                  </td>
+                  <td className="whitespace-nowrap text-[color:var(--text-secondary)]">{relativeTime(item.changed_at)}</td>
+                </tr>
               ))}
-            </div>
-          </div>
-        </div>
-      </section>
-    </div>
+            </tbody>
+          </table>
+        )}
+      </div>
+      {creating ? <NewProjectDialog onClose={() => setCreating(false)} onCreated={(key) => router.push(`/projects/${key}`)} /> : null}
+    </>
   );
 }

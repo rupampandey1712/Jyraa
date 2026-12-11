@@ -50,7 +50,7 @@ from app.services.permission_service import visible_project_ids
 
 warnings.filterwarnings("ignore", category=SAWarning)
 
-# user_id 1 is the built-in admin (permission_service.has_admin_permissions), so
+# root is an organization admin (users.is_admin), so
 # the visibility tests act as user 2, who has no special rights.
 ADMIN_ID = 1
 MEMBER_ID = 2
@@ -82,7 +82,7 @@ def build_client(acting_user_id: int = MEMBER_ID):
         Resolution(resolution_id=1, name="Done"),
     ])
     db.add_all([
-        User(user_id=ADMIN_ID, username="root", email="root@example.com", password_hash="x", display_name="Root"),
+        User(user_id=ADMIN_ID, username="root", email="root@example.com", password_hash="x", display_name="Root", is_admin=True),
         User(user_id=MEMBER_ID, username="mira", email="mira@example.com", password_hash="x", display_name="Mira"),
         User(user_id=OUTSIDER_ID, username="dev", email="dev@example.com", password_hash="x", display_name="Dev"),
     ])

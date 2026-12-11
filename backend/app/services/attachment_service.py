@@ -6,29 +6,65 @@ from sqlalchemy.orm import Session
 from app.models import IssueAttachment, Issue
 
 
-UPLOAD_DIR = "uploads/attachments"
+from app.config import settings
+
+UPLOAD_DIR = settings.upload_dir
+
+# Files a browser or OS would execute. Downloads are already forced to
+# "attachment" with nosniff, so this is a second line of defence.
+BLOCKED_EXTENSIONS = {
+    ".exe", ".dll", ".msi", ".bat", ".cmd", ".com", ".scr", ".ps1", ".vbs", ".js", ".jse",
+    ".wsf", ".hta", ".html", ".htm", ".xhtml", ".svg", ".sh", ".jar", ".apk", ".lnk", ".reg",
+}
+CHUNK = 1024 * 1024
+
+
+class UploadRejected(ValueError):
+    pass
 
 
 def ensure_upload_dir():
     os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 
+def clean_filename(name: str) -> str:
+    """Keep the name people see, without paths or control characters."""
+    base = os.path.basename((name or "").replace("\\", "/")).strip()
+    base = "".join(ch for ch in base if ch.isprintable() and ch not in '<>:"/\\|?*')
+    return (base or "attachment")[:200]
+
+
 def save_upload_file(upload_file: UploadFile, user_id: int) -> dict:
     ensure_upload_dir()
+    filename = clean_filename(upload_file.filename or "")
+    extension = os.path.splitext(filename)[1].lower()
+    if extension in BLOCKED_EXTENSIONS:
+        raise UploadRejected(f"{extension} files can't be attached. Zip the file first if you need to share it.")
 
-    file_extension = os.path.splitext(upload_file.filename)[1]
-    unique_filename = f"{uuid.uuid4()}{file_extension}"
-    file_path = os.path.join(UPLOAD_DIR, unique_filename)
-
-    content = upload_file.file.read()
-    with open(file_path, "wb") as f:
-        f.write(content)
+    limit = settings.max_upload_mb * 1024 * 1024
+    file_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4()}{extension}")
+    size = 0
+    try:
+        # Stream to disk in chunks so a large upload never sits in memory whole.
+        with open(file_path, "wb") as out:
+            while True:
+                chunk = upload_file.file.read(CHUNK)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > limit:
+                    raise UploadRejected(f"Attachments are limited to {settings.max_upload_mb} MB")
+                out.write(chunk)
+    except Exception:
+        if os.path.exists(file_path):
+            os.remove(file_path)
+        raise
 
     return {
-        "filename": upload_file.filename,
+        "filename": filename,
         "file_path": file_path,
-        "file_size": len(content),
-        "mime_type": upload_file.content_type or "application/octet-stream"
+        "file_size": size,
+        "mime_type": (upload_file.content_type or "application/octet-stream")[:100],
     }
 
 

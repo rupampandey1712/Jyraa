@@ -17,6 +17,7 @@ from app.api.v1 import (
     templates,
     users,
     webhooks,
+    work,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -38,3 +39,4 @@ api_router.include_router(roadmaps.router)
 api_router.include_router(audit.router)
 api_router.include_router(tasks.router)
 api_router.include_router(analytics.router)
+api_router.include_router(work.router)

@@ -6,15 +6,15 @@ from app import schemas
 from app import crud
 from app.database import get_db
 from app.auth import get_password_hash
-from app.api.v1.dependencies import get_current_user
+from app.api.v1.dependencies import get_current_user, require_admin
 from app.models import User, Issue, Project
 
 router = APIRouter(prefix="/users", tags=["users"])
 
 
 @router.post("/", response_model=schemas.UserResponse, status_code=status.HTTP_201_CREATED)
-def create_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
-    """Create a new user"""
+def create_user(user: schemas.UserCreate, db: Session = Depends(get_db), _admin: User = Depends(require_admin)):
+    """Add a person to the organization (administrators only). They see nothing until a project adds them."""
     db_user_username = crud.user.get_by_username(db, username=user.username)
     if db_user_username:
         raise HTTPException(status_code=400, detail="Username already registered")
@@ -38,9 +38,9 @@ def create_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
 
 @router.get("/", response_model=List[schemas.UserResponse])
 def read_users(
-    skip: int = 0, limit: int = 100, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+    skip: int = 0, limit: int = 100, db: Session = Depends(get_db), current_user: User = Depends(require_admin)
 ):
-    """Retrieve all users"""
+    """Retrieve all users (organization administrators only; others use /users/search)."""
     users = crud.user.get_multi(db, skip=skip, limit=limit)
     return users
 
@@ -87,6 +87,10 @@ def update_current_user(
 @router.get("/{user_id}", response_model=schemas.UserResponse)
 def read_user(user_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get user by ID"""
+    from app.services.permission_service import has_admin_permissions
+
+    if user_id != current_user.user_id and not has_admin_permissions(current_user):
+        raise HTTPException(status_code=403, detail="You can only view your own profile here")
     db_user = crud.user.get(db, user_id)
     if db_user is None:
         raise HTTPException(status_code=404, detail="User not found")

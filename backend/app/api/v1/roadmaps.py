@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import get_current_user
+from app.api.v1.access_control import require_project_access, require_project_permission
+from app.services.permission_service import visible_project_ids
 from app.database import get_db
 from app.models import Issue, Project, Roadmap, RoadmapItem, User
 
@@ -52,7 +54,11 @@ def list_roadmaps(
 ):
     query = db.query(Roadmap)
     if project_id:
+        require_project_access(db, current_user, project_id)
         query = query.filter(Roadmap.project_id == project_id)
+    else:
+        allowed = visible_project_ids(db, current_user)
+        query = query.filter(Roadmap.project_id.in_(allowed or [-1]))
     return [serialize_roadmap(roadmap) for roadmap in query.order_by(Roadmap.created_at.desc()).all()]
 
 
@@ -65,6 +71,7 @@ def create_roadmap(
     project = db.query(Project).filter(Project.project_id == payload["project_id"]).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    require_project_permission(db, current_user, project.project_id, "roadmap.manage")
     roadmap = Roadmap(
         project_id=project.project_id,
         name=payload["name"],
@@ -88,6 +95,7 @@ def get_roadmap(
     roadmap = db.query(Roadmap).filter(Roadmap.roadmap_id == roadmap_id).first()
     if not roadmap:
         raise HTTPException(status_code=404, detail="Roadmap not found")
+    require_project_access(db, current_user, roadmap.project_id)
     return serialize_roadmap(roadmap, include_items=True)
 
 
@@ -101,12 +109,13 @@ def add_roadmap_item(
     roadmap = db.query(Roadmap).filter(Roadmap.roadmap_id == roadmap_id).first()
     if not roadmap:
         raise HTTPException(status_code=404, detail="Roadmap not found")
+    require_project_permission(db, current_user, roadmap.project_id, "roadmap.manage")
 
     issue = None
     if payload.get("issue_id"):
         issue = db.query(Issue).filter(Issue.issue_id == payload["issue_id"]).first()
-        if not issue:
-            raise HTTPException(status_code=404, detail="Issue not found")
+        if not issue or issue.project_id != roadmap.project_id:
+            raise HTTPException(status_code=404, detail="Issue not found in this roadmap's project")
 
     item = RoadmapItem(
         roadmap_id=roadmap_id,
@@ -134,5 +143,6 @@ def get_gantt(
     roadmap = db.query(Roadmap).filter(Roadmap.roadmap_id == roadmap_id).first()
     if not roadmap:
         raise HTTPException(status_code=404, detail="Roadmap not found")
+    require_project_access(db, current_user, roadmap.project_id)
     items = sorted(roadmap.items, key=lambda item: (item.start_date, item.sort_order))
     return {"roadmap": serialize_roadmap(roadmap), "items": [serialize_item(item) for item in items]}

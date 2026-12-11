@@ -1,4 +1,5 @@
 import { ClientComponents } from '@/app/ClientComponents';
+import { THEME_BOOT_SCRIPT } from '@/lib/theme';
 import './globals.css';
 
 export const metadata = {
@@ -18,7 +19,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    // The boot script sets data-theme before React hydrates, so the attribute differs from the server render by design.
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+      </head>
       <body>
         <ClientComponents>{children}</ClientComponents>
       </body>

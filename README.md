@@ -133,8 +133,12 @@ cd backend
 python -m venv venv
 .\venv\Scripts\activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000 --no-proxy-headers
 ```
+
+`--no-proxy-headers` matters: by default uvicorn believes `X-Forwarded-For` from
+local connections, which lets a caller choose the address that sign-in lockout and
+rate limiting count against. Proxies the API should believe go in `TRUSTED_PROXIES`.
 
 The backend is available at:
 
@@ -192,20 +196,53 @@ NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
 
 ## Frontend Routes
 
-- `/` - workspace dashboard
-- `/projects` - project directory
-- `/projects/new` - create project
-- `/projects/[projectId]` - project detail, boards, stats, and issues
-- `/boards` - board directory
-- `/boards/[boardId]` - board execution view
-- `/issues/[issueId]` - issue detail, comments, worklogs, attachments, assignee, and epic link
-- `/search` - JQL-like search and saved filters
-- `/planning` - sprint capacity and roadmaps
-- `/analytics` - delivery analytics: flow, cycle time, throughput, burndown, and velocity
-- `/dashboards` - dashboard and gadget management
-- `/admin` - ACLs, webhooks, templates, audit logs, and background tasks
-- `/agents` - agent workflow controls
+The UI follows Azure DevOps: an organization home lists projects, and everything else lives inside a project.
+
+- `/` - organization home: project cards, "My work items" across projects, create project
+- `/projects/[key]` - project Summary (about, stats, current sprint, members)
+- `/projects/[key]/wiki` - project wiki (nested markdown pages)
+- `/projects/[key]/dashboards` - dashboards scoped to the project
+- `/projects/[key]/workitems` - work item lists (assigned to me, recently updated/created/completed, all) with bulk edit
+- `/projects/[key]/workitems/[id]` - full-page work item form (details, history, links, attachments, discussion)
+- `/projects/[key]/boards` - Kanban boards for Epics, Features and Stories, columns by state
+- `/projects/[key]/backlogs` - ordered, hierarchical backlog with drag to reorder / re-parent / plan into sprints
+- `/projects/[key]/sprints` - taskboard, sprint backlog and capacity per sprint
+- `/projects/[key]/queries` - query editor (And/Or clauses, @Me, @Today, @CurrentIteration), saved My/Shared queries
+- `/projects/[key]/analytics` - delivery analytics for the project
+- `/projects/[key]/settings` - project details, members and roles, areas, iterations (sprints)
+- `/agents`, `/admin` - AI agents and organization settings (webhooks, templates, audit, tasks)
 - `/login` and `/register` - authentication
+
+Old routes (`/boards`, `/planning`, `/search`, `/issues/[id]`, `/projects/[numericId]`) redirect to the new locations.
+
+### Work tracking process
+
+Projects use the Agile process: **Epic › Feature › User Story / Bug › Task**, with the states New, Active,
+Resolved, Closed and Removed, priorities 1-4, story points, remaining/completed work, area paths and iteration
+paths. The database keeps its original status and type names (`To Do`, `Story`, ...) because analytics and JQL
+read them; `app/services/work_tracking.py` maps between the two, and `/api/v1/work/*` speaks the Agile vocabulary.
+Existing databases are upgraded on startup by `app/migrations.py` (additive columns only).
+
+### Security and operations
+
+- **Sessions**: sign-in sets an httpOnly `zyraa_session` cookie (the browser app never sees the token). API
+  clients can still send `Authorization: Bearer <token>`. Cookie-authenticated writes must carry
+  `X-Requested-With` (CSRF protection). "Sign out everywhere" revokes every token for the user.
+- **Admins** are users with `users.is_admin = 1`. Existing databases keep user 1 as admin when the column is
+  added; grant others with SQL. Admin-only: `/users`, `/audit`, `/tasks`, global templates.
+- **SECRET_KEY** must be a random value of 32+ characters; `ENVIRONMENT=production` refuses to start otherwise.
+- **FRONTEND_URL** lists every address the UI is opened from (comma separated). A missing origin is the usual
+  cause of "Can't reach the ZYRAA API" in the browser.
+- **Deleting** a work item moves it to the project recycle bin (Work items › Recycle bin) where it can be
+  restored or permanently deleted.
+- **Concurrent edits**: the work item form sends the revision it loaded; a stale save gets HTTP 409.
+- **Webhooks** (`workitem.created/updated/deleted/restored`) are queued and delivered by the background worker
+  with an `X-Zyraa-Signature` HMAC header; private/internal targets are refused unless
+  `ALLOW_PRIVATE_WEBHOOK_TARGETS=true`.
+- **MCP** at `/mcp` is disabled until `MCP_API_TOKEN` is set.
+- **Health**: `/health` checks the database (use for load balancers), `/health/live` only the process.
+- **Multiple instances**: set `RUN_MIGRATIONS_ON_STARTUP=false` and run `python -m app.migrate` once per deploy
+  (Docker Compose does this). Rate-limit and sign-in lockout counters are per process.
 
 ## API Summary
 
@@ -230,6 +267,7 @@ All versioned API routes are mounted under `/api/v1`.
 - `analytics`: delivery metrics per project, board, and sprint
 - `projects/search`: find projects outside your own list
 - `agents/documents/plan` and `agents/documents/apply`: requirements document to epics and stories
+- `work`: Azure DevOps style work tracking - work items, hierarchy, backlog order, areas, iterations, capacity, queries, wiki, members
 
 ## Database Notes
 
@@ -271,6 +309,7 @@ cd backend
 .\.venv\Scripts\python.exe tests\test_analytics_service.py
 .\.venv\Scripts\python.exe tests\test_issue_history_recording.py
 .\.venv\Scripts\python.exe tests\test_workflow_rules.py
+.\.venv\Scripts\python.exe tests\test_work_tracking.py
 cd ..
 python -m compileall backend\app
 python -c "from app.main import app; print('backend app import ok')"

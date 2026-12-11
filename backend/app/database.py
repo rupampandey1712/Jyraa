@@ -1,3 +1,4 @@
+import logging
 import os
 import urllib.parse
 from sqlalchemy import create_engine, text
@@ -5,6 +6,21 @@ from sqlalchemy.orm import sessionmaker, declarative_base
 from dotenv import load_dotenv
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
+
+
+# Every timestamp is stored as naive UTC, the same clock as datetime.utcnow()
+# in the code. SQL Server's NOW()/GETDATE() is the server's *local* time, so
+# func.now() (column defaults, onupdate) is compiled to GETUTCDATE() instead.
+# SQLite's CURRENT_TIMESTAMP is already UTC.
+from sqlalchemy.ext.compiler import compiles  # noqa: E402
+from sqlalchemy.sql import functions as _functions  # noqa: E402
+
+
+@compiles(_functions.now, "mssql")
+def _utc_now_on_mssql(element, compiler, **kw):  # noqa: ANN001
+    return "GETUTCDATE()"
 
 # Database configuration. DATABASE_SERVER may be a full SQLAlchemy URL; if omitted
 # we keep the original trusted local SQL Server default for Windows development.
@@ -56,14 +72,14 @@ def create_database_if_not_exists():
             )
             
             if result.fetchone() is None:
-                print(f"Database '{DATABASE}' does not exist. Creating...")
+                logger.info("Database '%s' does not exist. Creating...", DATABASE)
                 conn.execute(text(f"CREATE DATABASE [{DATABASE}]"))
-                print(f"Database '{DATABASE}' created successfully.")
+                logger.info("Database '%s' created.", DATABASE)
             else:
-                print(f"Database '{DATABASE}' already exists.")
+                logger.debug("Database '%s' already exists.", DATABASE)
                 
     except Exception as e:
-        print(f"Error creating database: {e}")
+        logger.error("Could not check or create database '%s': %s", DATABASE, e)
         raise
     finally:
         master_engine.dispose()
@@ -71,7 +87,8 @@ def create_database_if_not_exists():
 
 engine = create_engine(
     DATABASE_URL,
-    echo=True
+    echo=os.getenv("SQL_ECHO", "").lower() in {"1", "true", "yes"},
+    pool_pre_ping=True,
 )
 
 SessionLocal = sessionmaker(
@@ -93,6 +110,7 @@ def seed_reference_data():
             "name",
             [
                 {"name": "Epic", "description": "Large body of work", "icon_name": "epic", "is_subtask_enabled": False},
+                {"name": "Feature", "description": "A shippable capability grouping user stories", "icon_name": "feature", "is_subtask_enabled": False},
                 {
                     "name": "Story",
                     "description": "User story representing a feature from user perspective",
@@ -186,8 +204,10 @@ def init_db():
     # Now import models and create tables
     from app import models  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    from app.migrations import run_migrations
+    run_migrations(engine)
     seed_reference_data()
-    print("Database tables created successfully!")
+    logger.info("Database schema is up to date.")
 
 
 if __name__ == "__main__":

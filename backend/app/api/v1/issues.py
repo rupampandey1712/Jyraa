@@ -1,3 +1,4 @@
+import logging
 import re
 from decimal import Decimal
 from typing import List, Optional
@@ -28,10 +29,32 @@ from app.services.agent_service import recommend_issue_assignee
 from app.services.code_analyzer import analyze_code_from_github, create_bugs_from_findings
 from app.services.jql_service import search_issues
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/issues", tags=["issues"])
 
 
+def require_issue_read(db: Session, user: User, issue: Optional[Issue]) -> None:
+    """Readers of an issue: project members, plus its assignee and reporter."""
+    from app.api.v1.access_control import require_project_access
+
+    if issue is None:
+        raise HTTPException(status_code=404, detail="Issue not found")
+    if user.user_id in {issue.assignee_user_id, issue.reporter_user_id}:
+        return
+    require_project_access(db, user, issue.project_id)
+
+
 def get_parent_epic(issue: Issue) -> Optional[Issue]:
+    # The hierarchy column is authoritative; walk up it to the nearest Epic, so a
+    # story under a feature still reports the epic above that feature.
+    ancestor = issue.parent
+    seen = {issue.issue_id}
+    while ancestor is not None and ancestor.issue_id not in seen:
+        if ancestor.issue_type and ancestor.issue_type.name == "Epic":
+            return ancestor
+        seen.add(ancestor.issue_id)
+        ancestor = ancestor.parent
     for link in issue.incoming_links:
         if link.link_type != "parent-child" or not link.issue_from:
             continue
@@ -41,17 +64,43 @@ def get_parent_epic(issue: Issue) -> Optional[Issue]:
 
 
 def generate_issue_key(db: Session, project_key: str, project_id: int) -> str:
-    last_issue = (
-        db.query(Issue)
-        .filter(Issue.project_id == project_id)
-        .order_by(Issue.issue_id.desc())
+    """Next key from the project's counter.
+
+    The UPDATE takes a row lock on the project until the caller commits, so two
+    simultaneous creates are serialized instead of both reading "last + 1", and a
+    deleted item's number is never handed out again.
+    """
+    from sqlalchemy import update
+
+    from app.models import Project
+
+    db.execute(
+        update(Project)
+        .where(Project.project_id == project_id)
+        .values(last_issue_number=Project.last_issue_number + 1)
+        .execution_options(synchronize_session=False)
+    )
+    number = db.query(Project.last_issue_number).filter(Project.project_id == project_id).scalar()
+    candidate = f"{project_key}-{number}"
+    taken = (
+        db.query(Issue.issue_id)
+        .execution_options(include_deleted=True)
+        .filter(Issue.issue_key == candidate)
         .first()
     )
-    if last_issue:
-        match = re.search(r"-(\d+)$", last_issue.issue_key)
+    if taken is None:
+        return candidate
+    # Rows created outside this API (imports, manual SQL) can be ahead of the
+    # counter: catch it up past the highest existing number, then take the next.
+    highest = number
+    for (key,) in db.query(Issue.issue_key).execution_options(include_deleted=True).filter(Issue.project_id == project_id).all():
+        match = re.search(r"-(\d+)$", key or "")
         if match:
-            return f"{project_key}-{int(match.group(1)) + 1}"
-    return f"{project_key}-1"
+            highest = max(highest, int(match.group(1)))
+    db.query(Project).filter(Project.project_id == project_id).update(
+        {Project.last_issue_number: highest + 1}, synchronize_session=False
+    )
+    return f"{project_key}-{highest + 1}"
 
 
 def serialize_issue(issue: Issue, recommendation: Optional[dict] = None) -> dict:
@@ -115,6 +164,7 @@ def replace_parent_epic_link(db: Session, issue: Issue, epic: Optional[Issue]) -
     for link in existing_links:
         db.delete(link)
 
+    issue.parent_issue_id = epic.issue_id if epic is not None else None
     if epic is not None:
         db.add(IssueLink(issue_id_from=epic.issue_id, issue_id_to=issue.issue_id, link_type="parent-child"))
 
@@ -219,17 +269,16 @@ def apply_worklog_to_issue(
     issue.remaining_estimate = _as_decimal(max(float(current) - reduction, 0.0))
 
 
-HISTORY_FIELDS = ("status", "assignee", "priority", "issue_type")
-
-
 def snapshot_issue_fields(issue: Issue) -> dict[str, str | None]:
-    """Values of the fields tracked in issue history, captured before a mutation."""
-    return {
-        "status": issue.status_name or None,
-        "assignee": issue.assignee.username if issue.assignee else None,
-        "priority": issue.priority_name,
-        "issue_type": issue.issue_type_name or None,
-    }
+    """Values of every tracked field, captured before a mutation.
+
+    Shares the work item form's snapshot so the old /issues API, bulk edits and
+    the /work API all write the same history. Area and iteration paths are left
+    out here (this API cannot change them), which keeps it free of side effects.
+    """
+    from app.services.work_tracking import ProjectContext, snapshot
+
+    return snapshot(issue, ProjectContext(project=issue.project))
 
 
 def record_field_history(db: Session, issue: Issue, user: User, before: dict[str, str | None]) -> None:
@@ -239,10 +288,12 @@ def record_field_history(db: Session, issue: Issue, user: User, before: dict[str
     flow, and burndown series, so this has to run on every path that moves an
     issue between statuses.
     """
+    from app.services.work_tracking import TRACKED_FIELDS
+
     after = snapshot_issue_fields(issue)
     changes = [
         (field, before.get(field), after.get(field))
-        for field in HISTORY_FIELDS
+        for field in TRACKED_FIELDS
         if before.get(field) != after.get(field)
     ]
     if not changes:
@@ -262,6 +313,17 @@ def record_field_history(db: Session, issue: Issue, user: User, before: dict[str
     except Exception:
         # History is observability, not a precondition for the mutation itself.
         db.rollback()
+
+
+def emit_issue_event(db: Session, issue: Issue, event: str) -> None:
+    """Send the same webhook events as the work item API, so integrations see every change."""
+    try:
+        from app.services.webhook_service import emit_event
+        from app.services.work_tracking import ProjectContext, serialize_work_item
+
+        emit_event(db, issue.project_id, event, serialize_work_item(issue, ProjectContext(project=issue.project)))
+    except Exception:
+        logger.exception("Could not queue %s webhook for issue %s", event, getattr(issue, "issue_id", None))
 
 
 def write_audit(db: Session, user: User, action: str, entity: str, entity_id: int | None, values: dict | None = None) -> None:
@@ -382,6 +444,7 @@ def create_issue(
 
     queue_issue_assignment(db_issue)
     write_audit(db, current_user, "create", "issue", db_issue.issue_id, {"issue_key": db_issue.issue_key})
+    emit_issue_event(db, db_issue, "workitem.created")
     return serialize_issue(db_issue, recommendation_payload)
 
 
@@ -413,6 +476,11 @@ def read_issues(
         )
     )
 
+    from app.services.permission_service import visible_issue_condition
+
+    visible = visible_issue_condition(db, current_user)
+    if visible is not None:
+        query = query.filter(visible)
     if project_key:
         project = crud.project.get_by_key(db, project_key=project_key)
         query = query.filter(Issue.project_id == project.project_id) if project else query.filter(False)
@@ -448,7 +516,12 @@ def read_issues_paginated(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    from app.services.permission_service import visible_issue_condition
+
     query = db.query(Issue)
+    visible = visible_issue_condition(db, current_user)
+    if visible is not None:
+        query = query.filter(visible)
     if project_key:
         project = crud.project.get_by_key(db, project_key=project_key)
         query = query.filter(Issue.project_id == project.project_id) if project else query.filter(False)
@@ -469,7 +542,7 @@ def advanced_search_issues(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    total, issues = search_issues(jql, db, limit=page_size, offset=(page - 1) * page_size)
+    total, issues = search_issues(jql, db, limit=page_size, offset=(page - 1) * page_size, user=current_user)
     return {"total": total, "page": page, "page_size": page_size, "items": [serialize_issue(issue) for issue in issues]}
 
 
@@ -478,6 +551,7 @@ def read_issue(issue_id: int, db: Session = Depends(get_db), current_user: User 
     db_issue = db.query(Issue).filter(Issue.issue_id == issue_id).first()
     if db_issue is None:
         raise HTTPException(status_code=404, detail="Issue not found")
+    require_issue_read(db, current_user, db_issue)
     return serialize_issue(db_issue)
 
 
@@ -486,6 +560,7 @@ def read_issue_by_key(issue_key: str, db: Session = Depends(get_db), current_use
     db_issue = crud.issue.get_by_key(db, issue_key=issue_key)
     if db_issue is None:
         raise HTTPException(status_code=404, detail="Issue not found")
+    require_issue_read(db, current_user, db_issue)
     return serialize_issue(db_issue)
 
 
@@ -558,11 +633,20 @@ def update_issue(
         )
         db_issue.version_id = version.version_id if version else None
 
+    previous_status = db_issue.status_name or None
     if "status" in update_data and update_data["status"]:
         status_obj = db.query(IssueStatus).filter(IssueStatus.name == update_data.pop("status").value).first()
         if not status_obj:
             raise HTTPException(status_code=400, detail="Status not found")
         db_issue.status_id = status_obj.status_id
+        db_issue.status = status_obj
+    from app.services.work_tracking import apply_status_rules
+
+    try:
+        apply_status_rules(db_issue, previous_status)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if "priority" in update_data:
         priority_value = update_data.pop("priority")
@@ -588,6 +672,7 @@ def update_issue(
     if db_issue.assignee_user_id and db_issue.assignee_user_id != old_assignee_user_id:
         queue_issue_assignment(db_issue)
     write_audit(db, current_user, "update", "issue", db_issue.issue_id, update_data)
+    emit_issue_event(db, db_issue, "workitem.updated")
     return serialize_issue(db_issue)
 
 
@@ -597,8 +682,12 @@ def delete_issue(issue_id: int, db: Session = Depends(get_db), current_user: Use
     if db_issue is None:
         raise HTTPException(status_code=404, detail="Issue not found")
     require_project_permission(db, current_user, db_issue.project_id, "issue.delete")
-    db.delete(db_issue)
+    from app.services.work_tracking import soft_delete
+
+    # Same as the work item form: deleted items go to the project's recycle bin.
+    soft_delete(db_issue, current_user.user_id)
     db.commit()
+    emit_issue_event(db, db_issue, "workitem.deleted")
     write_audit(db, current_user, "delete", "issue", issue_id, {"issue_id": issue_id})
     return None
 
@@ -613,6 +702,8 @@ def create_comment(
     db_issue = crud.issue.get(db, issue_id)
     if db_issue is None:
         raise HTTPException(status_code=404, detail="Issue not found")
+    # Commenting is editing the work item: readers can follow the discussion, not add to it.
+    require_issue_permission(db, current_user, db_issue, "issue.update")
 
     db_comment = IssueComment(issue_id=issue_id, user_id=current_user.user_id, body=comment.body)
     db.add(db_comment)
@@ -643,6 +734,7 @@ def read_issue_comments(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    require_issue_read(db, current_user, crud.issue.get(db, issue_id))
     comments = (
         db.query(IssueComment)
         .options(joinedload(IssueComment.author))
@@ -734,6 +826,8 @@ def read_issue_worklogs(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    # Time logs are part of the work item: whoever can't open it can't read them.
+    require_issue_read(db, current_user, crud.issue.get(db, issue_id))
     worklogs = (
         db.query(Worklog)
         .options(joinedload(Worklog.user))
@@ -866,6 +960,9 @@ def upload_attachment(
     db_issue = crud.issue.get(db, issue_id)
     if db_issue is None:
         raise HTTPException(status_code=404, detail="Issue not found")
+    require_issue_permission(db, current_user, db_issue, "issue.update")
+
+    from app.services.attachment_service import UploadRejected
 
     try:
         attachment = create_attachment(db, issue_id, current_user.user_id, file)
@@ -876,6 +973,8 @@ def upload_attachment(
             "mime_type": attachment.mime_type,
             "created_at": attachment.created_at,
         }
+    except UploadRejected as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to upload file: {str(e)}")
 
@@ -891,6 +990,7 @@ def get_attachments(
     db_issue = crud.issue.get(db, issue_id)
     if db_issue is None:
         raise HTTPException(status_code=404, detail="Issue not found")
+    require_issue_read(db, current_user, db_issue)
 
     attachments = get_issue_attachments(db, issue_id)
     return [
@@ -912,7 +1012,14 @@ def delete_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    from app.services.attachment_service import delete_attachment
+    from app.services.attachment_service import delete_attachment, get_attachment
+
+    attachment = get_attachment(db, attachment_id)
+    if attachment is None:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    # The uploader may always remove their own file; anyone else needs edit rights on the item.
+    if attachment.user_id != current_user.user_id:
+        require_issue_permission(db, current_user, crud.issue.get(db, attachment.issue_id), "issue.update")
 
     success = delete_attachment(db, attachment_id)
     if not success:
@@ -931,8 +1038,13 @@ def download_attachment(
     attachment = get_attachment(db, attachment_id)
     if not attachment:
         raise HTTPException(status_code=404, detail="Attachment not found")
+    require_issue_read(db, current_user, crud.issue.get(db, attachment.issue_id))
+    # Always a download, never rendered inline, and never content-sniffed: an
+    # uploaded HTML or SVG file must not run as a page on the API's origin.
     return FileResponse(
         attachment.file_path,
         filename=attachment.filename,
         media_type=attachment.mime_type,
+        content_disposition_type="attachment",
+        headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"},
     )

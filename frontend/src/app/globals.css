@@ -30,12 +30,19 @@
   --accent-pressed: #005a9e;
   --accent-wash: #deecf9;
   --accent-wash-soft: #eff6fc;
+  /* Filled buttons. Same as the accent in light mode; darker in dark mode so white text stays legible. */
+  --accent-fill: #0078d4;
+  --accent-fill-hover: #106ebe;
+  --accent-fill-pressed: #005a9e;
 
   /* Status - reserved, never used for decoration */
   --status-success: #107c10;
   --status-warning: #797673;
   --status-error: #a4262c;
   --status-info: #0078d4;
+  --status-error-wash: #fde7e9;
+  --status-success-wash: #dff6dd;
+  --danger-hover: #8e2126;
 
   /* Surfaces */
   --page-bg: #f5f5f5;
@@ -59,14 +66,93 @@
   --elevation-8: 0 3.2px 7.2px rgba(0, 0, 0, 0.13), 0 0.6px 1.8px rgba(0, 0, 0, 0.1);
   --elevation-16: 0 6.4px 14.4px rgba(0, 0, 0, 0.13), 0 1.2px 3.6px rgba(0, 0, 0, 0.11);
 
+  /* Motion, on Fluent's curves: things arriving decelerate, things leaving accelerate. */
+  --motion-fast: 100ms;
+  --motion-normal: 167ms;
+  --motion-slow: 250ms;
+  --ease-decelerate: cubic-bezier(0.1, 0.9, 0.2, 1);
+  --ease-accelerate: cubic-bezier(0.9, 0.1, 1, 0.2);
+  --ease-standard: cubic-bezier(0.8, 0, 0.2, 1);
+
   --radius: 2px;
   --radius-md: 4px;
 
   --header-height: 48px;
-  --rail-width: 200px;
+  --rail-width: 232px;
   --rail-width-collapsed: 48px;
 
+  color-scheme: light;
   --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, system-ui, 'Helvetica Neue', sans-serif;
+}
+
+/*
+ * Dark theme: Fluent's dark neutrals. Surfaces get lighter as they come forward
+ * (page < rail < card < flyout), the reverse of shadows doing that job in light
+ * mode, and the accent lifts to a lighter blue so links and selection bars
+ * stay visible on grey.
+ */
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --neutral-2: #292827;
+  --neutral-4: #201f1e;
+  --neutral-6: #323130;
+  --neutral-8: #3b3a39;
+  --neutral-10: #3b3a39;
+  --neutral-20: #484644;
+  --neutral-30: #605e5c;
+  --neutral-60: #b3b0ad;
+  --neutral-80: #e1dfdd;
+  --neutral-100: #f3f2f1;
+
+  --accent: #479ef5;
+  --accent-hover: #62abf5;
+  --accent-pressed: #2886de;
+  --accent-wash: #0e2f4f;
+  --accent-wash-soft: #0b243c;
+  --accent-fill: #0f6cbd;
+  --accent-fill-hover: #115ea3;
+  --accent-fill-pressed: #0c3b5e;
+
+  --status-success: #54b054;
+  --status-warning: #a19f9d;
+  --status-error: #f1707b;
+  --status-info: #479ef5;
+  --status-error-wash: #3f1f22;
+  --status-success-wash: #1d3a1d;
+  --danger-hover: #c4314b;
+
+  --page-bg: #1b1a19;
+  --surface: #252423;
+  --surface-alt: #292827;
+  --nav-bg: #201f1e;
+  --header-bg: #252423;
+
+  --text-primary: #f3f2f1;
+  --text-secondary: #c8c6c4;
+  --text-disabled: #797775;
+  --text-on-accent: #ffffff;
+
+  --line: #3b3a39;
+  --line-strong: #605e5c;
+
+  --elevation-4: 0 1.6px 3.6px rgba(0, 0, 0, 0.4), 0 0.3px 0.9px rgba(0, 0, 0, 0.3);
+  --elevation-8: 0 3.2px 7.2px rgba(0, 0, 0, 0.45), 0 0.6px 1.8px rgba(0, 0, 0, 0.35);
+  --elevation-16: 0 6.4px 14.4px rgba(0, 0, 0, 0.5), 0 1.2px 3.6px rgba(0, 0, 0, 0.4);
+}
+
+/* Danger buttons keep a dark red fill; the lighter status red is for text. */
+[data-theme='dark'] .button-danger {
+  background: #c4314b;
+  border-color: #c4314b;
+}
+
+/* Switching theme fades colours instead of flashing; motion settings still apply. */
+html[data-theme-switching] * {
+  transition:
+    background-color var(--motion-slow) linear,
+    border-color var(--motion-slow) linear,
+    color var(--motion-slow) linear !important;
 }
 
 html,
@@ -248,24 +334,24 @@ textarea::placeholder {
  * ------------------------------------------------------------------------- */
 
 .button-primary {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--text-on-accent);
-  border: 1px solid var(--accent);
+  border: 1px solid var(--accent-fill);
   border-radius: var(--radius);
   font-weight: 600;
   box-shadow: none;
 }
 
 .button-primary:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--accent-fill-hover);
+  border-color: var(--accent-fill-hover);
   transform: none;
   box-shadow: none;
 }
 
 .button-primary:active {
-  background: var(--accent-pressed);
-  border-color: var(--accent-pressed);
+  background: var(--accent-fill-pressed);
+  border-color: var(--accent-fill-pressed);
 }
 
 .button-primary:disabled {
@@ -322,6 +408,9 @@ textarea::placeholder {
  * relying on colour alone.
  */
 .hub-item {
+  transition:
+    background-color var(--motion-fast) linear,
+    border-color var(--motion-normal) var(--ease-decelerate);
   position: relative;
   display: flex;
   align-items: center;
@@ -375,6 +464,10 @@ textarea::placeholder {
 
 /* Horizontal pivot tabs under a page title. */
 .pivot {
+  transition:
+    color var(--motion-fast) linear,
+    background-color var(--motion-fast) linear,
+    border-color var(--motion-normal) var(--ease-decelerate);
   position: relative;
   padding: 0 10px;
   height: 36px;
@@ -453,8 +546,9 @@ textarea::placeholder {
 
 /* Drag and drop, restyled flat. */
 .dragging {
-  opacity: 0.6;
+  opacity: 0.45;
   cursor: grabbing;
+  transform: scale(0.98);
 }
 
 .drop-target {
@@ -462,12 +556,628 @@ textarea::placeholder {
   border: 1px dashed var(--accent);
 }
 
+/* Pages fade up into place as they open; each page remounts on navigation. */
+main > * {
+  animation: page-in var(--motion-slow) var(--ease-decelerate);
+}
+
+.interactive-card,
+.glass-panel {
+  transition:
+    background-color var(--motion-fast) linear,
+    border-color var(--motion-fast) linear,
+    box-shadow var(--motion-normal) var(--ease-decelerate);
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes flyout-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes slide-down {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes card-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Anyone who asks the OS for less motion gets none: every animation and
+   transition finishes instantly, and hover lifts stay flat. */
 @media (prefers-reduced-motion: reduce) {
+  .wi-card:hover,
+  .wi-card:active,
+  .dragging {
+    transform: none;
+  }
+
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ===========================================================================
+ * Work tracking components
+ * ======================================================================== */
+
+.button-danger {
+  background: var(--status-error);
+  color: #fff;
+  border: 1px solid var(--status-error);
+  border-radius: var(--radius);
+  font-weight: 600;
+}
+
+.button-danger:hover {
+  background: var(--danger-hover);
+}
+
+.button-danger:disabled {
+  opacity: 0.6;
+}
+
+/* A control that looks like a field until it is used. */
+.field-button {
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+}
+
+.field-button:hover {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+/* Borderless inputs in the work item form that reveal a border on hover. */
+.ghost-input {
+  border-color: transparent;
+  background: transparent;
+}
+
+.ghost-input:hover {
+  border-color: var(--line-strong);
+}
+
+.ghost-input:focus {
+  background: var(--surface);
+}
+
+.flyout {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elevation-8);
+  transform-origin: top center;
+  animation: flyout-in var(--motion-normal) var(--ease-decelerate);
+}
+
+.menu-item {
+  transition: background-color var(--motion-fast) linear;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text-primary);
+}
+
+.menu-item:hover,
+.menu-item[data-active='true'] {
+  background: var(--neutral-6);
+}
+
+.menu-item:disabled {
+  color: var(--text-disabled);
+}
+
+.menu-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+.dialog-surface {
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elevation-16);
+  animation: dialog-in var(--motion-slow) var(--ease-decelerate);
+}
+
+.dialog-scrim {
+  animation: fade-in var(--motion-normal) linear;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: var(--neutral-8);
+  color: var(--text-primary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.message-bar {
+  animation: slide-down var(--motion-normal) var(--ease-decelerate);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  border-radius: var(--radius);
+  background: var(--status-error-wash);
+  color: var(--text-primary);
+}
+
+.message-bar[data-kind='info'] {
+  background: var(--neutral-6);
+}
+
+.message-bar[data-kind='success'] {
+  background: var(--status-success-wash);
+}
+
+.spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-wash);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- Project rail ------------------------------------------------------- */
+
+.project-rail {
+  background: var(--nav-bg);
+  border-right: 1px solid var(--line);
+  width: var(--rail-width);
+}
+
+.project-rail[data-collapsed='true'] {
+  width: var(--rail-width-collapsed);
+}
+
+.project-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius);
+  color: #fff;
+  font-weight: 600;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+/* --- Board cards -------------------------------------------------------- */
+
+.wi-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 0.3px 0.9px rgba(0, 0, 0, 0.1), 0 1.6px 3.6px rgba(0, 0, 0, 0.08);
+  cursor: grab;
+  transition:
+    box-shadow var(--motion-normal) var(--ease-decelerate),
+    border-color var(--motion-fast) linear,
+    transform var(--motion-normal) var(--ease-decelerate),
+    opacity var(--motion-normal) linear;
+  animation: card-in var(--motion-slow) var(--ease-decelerate);
+}
+
+.wi-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--elevation-8);
+  transform: translateY(-1px);
+}
+
+.wi-card:active {
+  cursor: grabbing;
+  transform: scale(0.98);
+}
+
+.board-column {
+  background: var(--neutral-4);
+  border-radius: var(--radius);
+  transition:
+    background-color var(--motion-normal) linear,
+    outline-color var(--motion-normal) linear;
+}
+
+.board-column[data-over='true'] {
+  background: var(--accent-wash-soft);
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+
+/* --- Backlog grid ------------------------------------------------------- */
+
+.grid-row {
+  border-bottom: 1px solid var(--neutral-8);
+  transition: background-color var(--motion-fast) linear;
+  animation: fade-in var(--motion-normal) linear;
+}
+
+.grid-row:hover {
+  background: var(--neutral-2);
+}
+
+.grid-row[data-selected='true'] {
+  background: var(--accent-wash-soft);
+}
+
+.grid-row[data-drop='before'] {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.grid-row[data-drop='after'] {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.grid-row[data-drop='inside'] {
+  background: var(--accent-wash);
+}
+
+.section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+/* --- Markdown ----------------------------------------------------------- */
+
+.markdown {
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.markdown > * + * {
+  margin-top: 10px;
+}
+
+.md-h1 {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  margin-top: 18px;
+}
+
+.md-h2 {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  margin-top: 16px;
+}
+
+.md-h3 {
+  font-size: 16px;
+  font-weight: 600;
+  margin-top: 14px;
+}
+
+.md-h4,
+.md-h5,
+.md-h6 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.md-ul {
+  list-style: disc;
+  padding-left: 22px;
+}
+
+.md-ol {
+  list-style: decimal;
+  padding-left: 22px;
+}
+
+.md-tasks {
+  list-style: none;
+  padding-left: 4px;
+}
+
+.md-ul .md-ul,
+.md-ol .md-ol,
+.md-ul .md-ol,
+.md-ol .md-ul {
+  margin-top: 2px;
+}
+
+.md-code {
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12.5px;
+  padding: 1px 4px;
+  border-radius: var(--radius);
+  background: var(--neutral-6);
+}
+
+.md-pre {
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12.5px;
+  line-height: 18px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--neutral-4);
+  border: 1px solid var(--line);
+  overflow-x: auto;
+}
+
+.md-quote {
+  border-left: 3px solid var(--line-strong);
+  padding-left: 12px;
+  color: var(--text-secondary);
+}
+
+.md-hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.md-table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.md-table th,
+.md-table td {
+  border: 1px solid var(--line);
+  padding: 5px 10px;
+  text-align: left;
+}
+
+.md-table th {
+  background: var(--neutral-4);
+  font-weight: 600;
+}
+
+/* --- Work item form: fields read as text until hovered or focused ------- */
+
+.ghost-field {
+  border-color: transparent;
+  background-color: transparent;
+}
+
+.ghost-field:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background-color: var(--surface);
+}
+
+.ghost-field:focus {
+  border-color: var(--accent);
+  background-color: var(--surface);
+}
+
+.ghost-field:disabled {
+  color: var(--text-primary);
+  opacity: 1;
+  cursor: default;
+}
+
+/* Selects hide their arrow until the field is hovered or focused, as in ADO. */
+select.ghost-field {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 24px;
+}
+
+select.ghost-field:hover:not(:disabled),
+select.ghost-field:focus {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 6l4.5 4.5L12.5 6' fill='none' stroke='%23605e5c' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+}
+
+/* Date inputs keep their calendar icon hidden until hovered. */
+input[type='date'].ghost-field::-webkit-calendar-picker-indicator {
+  opacity: 0;
+}
+
+input[type='date'].ghost-field:hover::-webkit-calendar-picker-indicator,
+input[type='date'].ghost-field:focus::-webkit-calendar-picker-indicator {
+  opacity: 1;
+}
+
+input[type='number'].ghost-field::-webkit-inner-spin-button {
+  opacity: 0;
+}
+
+input[type='number'].ghost-field:hover::-webkit-inner-spin-button {
+  opacity: 1;
+}
+
+/* Rendered rich text that becomes an editor on click. */
+.rich-field {
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+}
+
+.rich-field:not([data-readonly='true']):hover {
+  border-color: var(--line-strong);
+}
+
+.rich-field:focus-visible {
+  border-color: var(--accent);
+}
+
+[data-theme='dark'] select.ghost-field:hover:not(:disabled),
+[data-theme='dark'] select.ghost-field:focus {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 6l4.5 4.5L12.5 6' fill='none' stroke='%23c8c6c4' stroke-width='1.5'/%3E%3C/svg%3E");
+}
+
+/* --- Toasts ------------------------------------------------------------- */
+
+/* Bottom centre, above dialogs, in the inverse colours (dark on light pages, light on dark). */
+.toast-region {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 280px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--radius-md);
+  background: var(--neutral-80);
+  color: var(--surface);
+  font-size: 13px;
+  line-height: 18px;
+  box-shadow: var(--elevation-16);
+  animation: toast-in var(--motion-slow) var(--ease-decelerate);
+}
+
+.toast[data-leaving='true'] {
+  animation: toast-out 150ms var(--ease-accelerate) forwards;
+}
+
+.toast[data-kind='success'] .toast-icon {
+  color: #6ccb5f;
+}
+
+.toast[data-kind='error'] .toast-icon {
+  color: #ff99a4;
+}
+
+[data-theme='dark'] .toast[data-kind='success'] .toast-icon {
+  color: #107c10;
+}
+
+[data-theme='dark'] .toast[data-kind='error'] .toast-icon {
+  color: #a4262c;
+}
+
+.toast-action {
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.toast-action:hover,
+.toast-close:hover {
+  background: rgba(127, 127, 127, 0.25);
+}
+
+.toast-close {
+  display: inline-flex;
+  height: 24px;
+  width: 24px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  color: inherit;
+  opacity: 0.8;
+}
+
+.toast button:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: 1px;
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes toast-out {
+  to { opacity: 0; transform: translateY(8px); }
+}
+
+/* --- Loading placeholders ---------------------------------------------- */
+
+/* Grey blocks shaped like the content that is on its way, with a soft sweep. */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--neutral-8);
+}
+
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  animation: skeleton-sweep 1.4s ease-in-out infinite;
+}
+
+[data-theme='dark'] .skeleton::after {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+}
+
+@keyframes skeleton-sweep {
+  to { transform: translateX(100%); }
+}
+
+/* Reduced motion: the blocks stay, the sweep goes. */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after {
+    display: none;
   }
 }

@@ -172,7 +172,23 @@ def _extract_issue_items(
     }]
 
 
+# Ceilings on what one prompt can produce, whatever the model returns.
+MAX_PLAN_ISSUES = 20
+MAX_SUMMARY_CHARS = 255
+MAX_DESCRIPTION_CHARS = 20_000
+ALLOWED_ISSUE_TYPES = {"Epic", "Feature", "Story", "Task", "Bug"}
+
+
+def _text(value: Any, limit: int) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text[:limit] or None
+
+
 def _normalize_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(plan, dict):
+        plan = {}
     issues = plan.get("issues")
     single_issue = plan.get("issue")
 
@@ -182,20 +198,24 @@ def _normalize_plan(plan: dict[str, Any]) -> dict[str, Any]:
         issues = []
 
     normalized_issues = []
-    for issue in issues:
+    for issue in issues if isinstance(issues, list) else []:
         if not isinstance(issue, dict):
             continue
+        issue_type = issue.get("issue_type") if issue.get("issue_type") in ALLOWED_ISSUE_TYPES else "Story"
+        labels = issue.get("label_names") if isinstance(issue.get("label_names"), list) else []
         normalized_issues.append({
             "create": bool(issue.get("create", True)),
-            "issue_type": issue.get("issue_type") or "Story",
-            "summary": issue.get("summary"),
-            "description": issue.get("description"),
-            "priority": issue.get("priority"),
-            "assignee_username": issue.get("assignee_username"),
+            "issue_type": issue_type,
+            "summary": _text(issue.get("summary"), MAX_SUMMARY_CHARS),
+            "description": _text(issue.get("description"), MAX_DESCRIPTION_CHARS),
+            "priority": _text(issue.get("priority"), 50),
+            "assignee_username": _text(issue.get("assignee_username"), 255),
             "auto_assign": bool(issue.get("auto_assign", False)),
-            "due_date": issue.get("due_date"),
-            "label_names": issue.get("label_names") or [],
+            "due_date": _text(issue.get("due_date"), 40),
+            "label_names": [str(label)[:50] for label in labels[:10]],
         })
+        if len(normalized_issues) >= MAX_PLAN_ISSUES:
+            break
 
     primary_issue = normalized_issues[0] if normalized_issues else {
         "create": False,

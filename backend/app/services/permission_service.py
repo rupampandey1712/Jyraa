@@ -50,7 +50,8 @@ def get_user_permissions(db: Session, user_id: int, project_id: int = None) -> L
 
 
 def has_admin_permissions(user: User) -> bool:
-    return user.user_id == 1
+    """Organization administrators, granted explicitly through users.is_admin."""
+    return bool(getattr(user, "is_admin", False))
 
 
 def check_project_access(db: Session, user_id: int, project_id: int) -> bool:
@@ -154,3 +155,18 @@ def add_role_permission(db: Session, role_id: int, permission_key: str) -> Permi
         db.commit()
 
     return permission
+
+def visible_issue_condition(db: Session, user: User):
+    """SQL condition limiting Issue rows to what `user` may see, or None for admins.
+
+    Mirrors check_project_access: issues in the user's projects, plus any issue
+    assigned to or reported by them.
+    """
+    if has_admin_permissions(user):
+        return None
+    allowed = visible_project_ids(db, user)
+    return or_(
+        Issue.project_id.in_(allowed or [-1]),
+        Issue.assignee_user_id == user.user_id,
+        Issue.reporter_user_id == user.user_id,
+    )

@@ -33,3 +33,6 @@ coverage/
 
 # Logs
 *.log
+
+# Runtime uploads
+backend/uploads/

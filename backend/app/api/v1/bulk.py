@@ -34,18 +34,30 @@ def bulk_update_status(
     if not status_obj:
         raise HTTPException(status_code=404, detail="Status not found")
 
+    from app.services.work_tracking import apply_status_rules
+
     issues = _authorized_issues(db, current_user, issue_ids, "issue.update")
     before = {issue.issue_id: snapshot_issue_fields(issue) for issue in issues}
     updated_count = 0
+    skipped: list[str] = []
     for issue in issues:
+        previous = issue.status.name if issue.status else None
         issue.status_id = status_obj.status_id
+        issue.status = status_obj
+        try:
+            apply_status_rules(issue, previous)
+        except ValueError as exc:
+            # Leave items the state does not apply to (e.g. a Task cannot be Resolved) untouched.
+            db.expire(issue)
+            skipped.append(f"{issue.issue_key}: {exc}")
+            continue
         updated_count += 1
 
     db.commit()
     for issue in issues:
         db.refresh(issue)
         record_field_history(db, issue, current_user, before[issue.issue_id])
-    return {"updated_count": updated_count, "message": f"Updated {updated_count} issues"}
+    return {"updated_count": updated_count, "skipped": skipped, "message": f"Updated {updated_count} issues"}
 
 
 @router.post("/issues/assignee", response_model=dict)
@@ -91,10 +103,12 @@ def bulk_delete_issues(
     if not issue_ids:
         raise HTTPException(status_code=400, detail="issue_ids is required")
 
+    from app.services.work_tracking import soft_delete
+
     issues = _authorized_issues(db, current_user, issue_ids, "issue.delete")
     deleted_count = 0
     for issue in issues:
-        db.delete(issue)
+        soft_delete(issue, current_user.user_id)  # recoverable from the recycle bin
         deleted_count += 1
 
     db.commit()

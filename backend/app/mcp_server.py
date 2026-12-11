@@ -35,6 +35,15 @@ class BearerTokenASGIMiddleware:
         self.token = token
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        # The MCP tools read every project with no per-user scoping, so the
+        # endpoint stays closed until an operator sets MCP_API_TOKEN.
+        if not self.token and scope["type"] == "http":
+            response = JSONResponse(
+                {"detail": "The MCP endpoint is disabled. Set MCP_API_TOKEN to enable it."},
+                status_code=503,
+            )
+            await response(scope, receive, send)
+            return
         if self.token and scope["type"] == "http" and scope.get("method") != "OPTIONS":
             headers = dict(scope.get("headers", []))
             authorization = headers.get(b"authorization", b"").decode("utf-8")

@@ -125,7 +125,8 @@ def apply_jql_filters(query, tokens: list[dict[str, str]]):
     return query.filter(and_(*conditions)) if conditions else query
 
 
-def search_issues(jql: str, db: Session, limit: int = 100, offset: int = 0):
+def search_issues(jql: str, db: Session, limit: int = 100, offset: int = 0, user=None):
+    """Run a JQL query. Pass `user` to restrict results to issues they may see."""
     query = (
         db.query(Issue)
         .options(
@@ -143,5 +144,11 @@ def search_issues(jql: str, db: Session, limit: int = 100, offset: int = 0):
     )
 
     query = apply_jql_filters(query, parse_jql(jql))
+    if user is not None:
+        from app.services.permission_service import visible_issue_condition
+
+        condition = visible_issue_condition(db, user)
+        if condition is not None:
+            query = query.filter(condition)
     total = query.count()
     return total, query.offset(offset).limit(limit).all()

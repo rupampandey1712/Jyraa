@@ -1,7 +1,8 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { authAPI } from '@/lib/api';
+import React, { createContext, useCallback, useContext, useEffect, useState, ReactNode } from 'react';
+import { authAPI, userAPI } from '@/lib/api';
+import { errorMessage } from '@/lib/work';
 
 interface User {
   user_id: number;
@@ -11,14 +12,35 @@ interface User {
   is_active: boolean;
   created_at: string;
   avatar_url?: string;
+  mfa_enabled?: boolean;
+  /** null for a password account, "oidc" for an account created by single sign-on. */
+  auth_provider?: string | null;
+  /** Organization administrator. Only decides what the UI offers; the API checks it again. */
+  is_admin?: boolean;
+  /** Administrators, or everyone when the organization allows it. */
+  can_create_projects?: boolean;
 }
+
+/** A password sign-in either opens a session or asks for a second factor. */
+export type LoginOutcome = { status: 'ok' } | { status: 'mfa'; mfaToken: string } | { status: 'error' };
 
 interface AuthContextType {
   user: User | null;
+  /**
+   * Truthy while signed in. The real token lives in an httpOnly cookie that
+   * scripts cannot read; this marker keeps the existing `if (!token)` checks working.
+   */
   token: string | null;
-  login: (username: string, password: string) => Promise<boolean>;
+  /** Why the last sign-in or registration failed, ready to show. */
+  authError: string | null;
+  login: (username: string, password: string) => Promise<LoginOutcome>;
+  /** Finish a sign-in that asked for a second factor (authenticator or recovery code). */
+  verifyMfa: (mfaToken: string, code: string) => Promise<boolean>;
+  /** Re-read the profile, e.g. after turning MFA on or off. */
+  refreshProfile: () => Promise<boolean>;
   register: (userData: { username: string; email: string; password: string; display_name: string }) => Promise<boolean>;
-  logout: () => void;
+  logout: () => Promise<void>;
+  logoutEverywhere: () => Promise<void>;
   isLoading: boolean;
 }
 
@@ -32,67 +54,118 @@ export const useAuth = () => {
   return context;
 };
 
-interface AuthProviderProps {
-  children: ReactNode;
+/** Drop the token older builds kept in localStorage; the cookie replaces it. */
+function forgetLegacyToken() {
+  try {
+    window.localStorage.removeItem('access_token');
+  } catch {
+    // Storage unavailable: nothing to clean up.
+  }
 }
 
-export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
+export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
 
-  useEffect(() => {
-    // Check for stored token on mount
-    const storedToken = localStorage.getItem('access_token');
-    if (storedToken) {
-      setToken(storedToken);
-      // In a real app, you'd fetch user profile here
-      // For now, we'll just set a placeholder user
-      // TODO: Implement getProfile endpoint
-    }
-    setIsLoading(false);
-  }, []);
-
-  const login = async (username: string, password: string): Promise<boolean> => {
+  const loadProfile = useCallback(async (): Promise<boolean> => {
     try {
-      const response = await authAPI.login(username, password);
-      const { access_token } = response.data;
-      localStorage.setItem('access_token', access_token);
-      setToken(access_token);
-      // Fetch user profile after login
-      // await fetchProfile();
+      const response = await userAPI.getProfile();
+      setUser(response.data);
       return true;
-    } catch (error: any) {
-      console.error('Login failed:', error);
+    } catch (caught) {
+      setUser(null);
+      const status = (caught as { response?: { status?: number } })?.response?.status;
+      // 401 just means "not signed in". Anything else (API down, CORS) is worth saying.
+      if (status !== 401) setAuthError(errorMessage(caught, 'Could not check your session'));
       return false;
     }
+  }, []);
+
+  useEffect(() => {
+    forgetLegacyToken();
+    void loadProfile().finally(() => setIsLoading(false));
+  }, [loadProfile]);
+
+  const sessionStarted = async (): Promise<boolean> => {
+    const ok = await loadProfile();
+    if (!ok) {
+      setAuthError(
+        'Signed in, but the browser did not keep the session cookie. Open the app on the same host as FRONTEND_URL (for example http://localhost:3000).',
+      );
+    }
+    return ok;
+  };
+
+  const login = async (username: string, password: string): Promise<LoginOutcome> => {
+    setAuthError(null);
+    try {
+      const response = await authAPI.login(username, password);
+      if (response.data?.mfa_required && response.data.mfa_token) {
+        return { status: 'mfa', mfaToken: response.data.mfa_token };
+      }
+    } catch (caught) {
+      setAuthError(errorMessage(caught, 'Sign-in failed'));
+      return { status: 'error' };
+    }
+    return (await sessionStarted()) ? { status: 'ok' } : { status: 'error' };
+  };
+
+  const verifyMfa = async (mfaToken: string, code: string): Promise<boolean> => {
+    setAuthError(null);
+    try {
+      await authAPI.verifyMfa(mfaToken, code);
+    } catch (caught) {
+      setAuthError(errorMessage(caught, 'That code did not work'));
+      return false;
+    }
+    return sessionStarted();
   };
 
   const register = async (userData: { username: string; email: string; password: string; display_name: string }): Promise<boolean> => {
+    setAuthError(null);
     try {
       await authAPI.register(userData);
-      // Auto login after registration
-      return await login(userData.username, userData.password);
-    } catch (error: any) {
-      console.error('Registration failed:', error);
+    } catch (caught) {
+      setAuthError(errorMessage(caught, 'Registration failed'));
       return false;
     }
+    return (await login(userData.username, userData.password)).status === 'ok';
   };
 
-  const logout = () => {
-    localStorage.removeItem('access_token');
-    setToken(null);
+  const logout = async () => {
+    try {
+      await authAPI.logout();
+    } catch {
+      // Even if the API is unreachable, forget the user locally.
+    }
     setUser(null);
   };
 
-  const value: AuthContextType = {
-    user,
-    token,
-    login,
-    register,
-    logout,
-    isLoading,
+  const logoutEverywhere = async () => {
+    try {
+      await authAPI.logoutEverywhere();
+    } finally {
+      setUser(null);
+    }
   };
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        token: user ? 'session' : null,
+        authError,
+        login,
+        verifyMfa,
+        refreshProfile: loadProfile,
+        register,
+        logout,
+        logoutEverywhere,
+        isLoading,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
 };
